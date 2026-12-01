@@ -1,8 +1,8 @@
 //! The multiplexer leaf runs in, for handing work between the person and an
-//! agent: Rex, Herdr or tmux. leaf opens a review in a pane beside the agent,
-//! checks the pane is still there, and types the review into the agent's pane.
-//! An agent that asks for a review needs one of the three; a person reviewing
-//! by hand in any terminal doesn't.
+//! agent: Rex, the Herdr app, the older herdr multiplexer, or tmux. leaf opens
+//! a review in a pane beside the agent, checks the pane is still there, and
+//! types the review into the agent's pane. An agent that asks for a review
+//! needs one of them; a person reviewing by hand in any terminal doesn't.
 
 use std::io::Write as _;
 use std::path::Path;
@@ -14,13 +14,21 @@ use crate::agent;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Host {
     Rex,
+    /// The older herdr multiplexer, driven with `herdr pane …`.
     Herdr,
     Tmux,
+    /// The Herdr desktop app. Its terminals run in herdr-core and have `hc`
+    /// addresses such as `t7`: `herdr-app` arranges panes in the window, and
+    /// `hc` checks a terminal and types into it.
+    HerdrApp,
 }
 
 impl Host {
     /// The multiplexer this process runs in, from the variables each sets in
-    /// its panes. Rex and Herdr can run inside tmux, so they're asked first.
+    /// its panes. Rex and herdr can run inside tmux, so they're asked first.
+    /// herdr-core starts its terminals with a clean environment, so tmux
+    /// variables beside `HC_TERMINAL_ID` mean tmux runs inside the Herdr
+    /// terminal, and tmux is asked before it.
     pub fn detect() -> Option<Host> {
         Host::from_env(|name| std::env::var(name).ok().filter(|v| !v.is_empty()))
     }
@@ -32,6 +40,8 @@ impl Host {
             Some(Host::Herdr)
         } else if var("TMUX").is_some() && var("TMUX_PANE").is_some() {
             Some(Host::Tmux)
+        } else if var("HC_TERMINAL_ID").is_some() {
+            Some(Host::HerdrApp)
         } else {
             None
         }
@@ -39,7 +49,8 @@ impl Host {
 
     /// The multiplexer that owns pane `pane`. Inside tmux, a tmux pane id
     /// (`%N`) belongs to tmux even when Rex's variables reached this pane
-    /// through tmux's session environment.
+    /// through tmux's session environment. An `hc` address (`t7`) belongs to
+    /// the Herdr app even when tmux runs inside its terminal.
     pub fn for_pane(pane: &str) -> Option<Host> {
         Host::for_pane_from_env(pane, |name| {
             std::env::var(name).ok().filter(|v| !v.is_empty())
@@ -49,6 +60,8 @@ impl Host {
     fn for_pane_from_env(pane: &str, var: impl Fn(&str) -> Option<String>) -> Option<Host> {
         if pane.starts_with('%') && var("TMUX").is_some() {
             Some(Host::Tmux)
+        } else if is_hc_address(pane) && var("HC_TERMINAL_ID").is_some() {
+            Some(Host::HerdrApp)
         } else {
             Host::from_env(var)
         }
@@ -60,6 +73,7 @@ impl Host {
             Host::Rex => "REX_BLOCK",
             Host::Herdr => "HERDR_PANE_ID",
             Host::Tmux => "TMUX_PANE",
+            Host::HerdrApp => "HC_TERMINAL_ID",
         };
         std::env::var(name).ok().filter(|pane| !pane.is_empty())
     }
@@ -112,6 +126,52 @@ impl Host {
                 output("herdr", &["pane", "run", &pane, &line], None)?;
                 Ok(pane)
             }
+            Host::HerdrApp => {
+                // Codex and others run commands in a folder of their own, not
+                // always the terminal's, so the pane changes to `dir` first.
+                // `exec` closes the pane when leaf exits.
+                let line = format!(
+                    "cd {} && exec {}",
+                    shell_line(&[dir.display().to_string()]),
+                    shell_line(argv)
+                );
+                let program = ["/bin/sh", "-c", &line];
+                let listed = output("herdr-app", &["ls"], None)?;
+                let printed = match beside.as_deref().and_then(|t| herdr_app_pane(&listed, t)) {
+                    Some(pane) => {
+                        let args = serde_json::json!({
+                            "direction": "right",
+                            "pane": pane,
+                            "argv": program,
+                        });
+                        output("herdr-app", &["do", "pane.split", &args.to_string()], None)?
+                    }
+                    // A terminal without a pane, such as an agent started
+                    // with `hc run`, gets the review in a new tab.
+                    None => {
+                        let args = serde_json::json!({
+                            "place": "tab",
+                            "folder": dir,
+                            "argv": program,
+                            "name": label,
+                        });
+                        output(
+                            "herdr-app",
+                            &["do", "terminal.open", &args.to_string()],
+                            None,
+                        )?
+                    }
+                };
+                let (pane, terminal) = herdr_app_opened(&printed)
+                    .ok_or_else(|| format!("herdr-app printed no pane and terminal: {printed}"))?;
+                let named = serde_json::json!({ "pane": pane, "name": label });
+                let _ = output(
+                    "herdr-app",
+                    &["do", "pane.rename", &named.to_string()],
+                    None,
+                );
+                Ok(terminal)
+            }
         }
     }
 
@@ -129,6 +189,13 @@ impl Host {
             },
             Host::Herdr => match run("herdr", &["pane", "get", pane]) {
                 Ok(out) => out.status.success(),
+                Err(_) => true,
+            },
+            Host::HerdrApp => match run("hc", &["get", pane, "--json"]) {
+                Ok(out) if out.status.success() => {
+                    hc_live(&String::from_utf8_lossy(&out.stdout)).unwrap_or(true)
+                }
+                Ok(_) => false,
                 Err(_) => true,
             },
         }
@@ -163,6 +230,10 @@ impl Host {
                 output("herdr", &["pane", "send-text", pane, &pasted], None)?;
                 output("herdr", &["pane", "send-keys", pane, "Enter"], None).map(drop)
             }
+            // hc pastes the text and presses Enter. It waits while someone is
+            // typing a draft there, and refuses when the agent is blocked on a
+            // question or permission, which leaf leaves to the person.
+            Host::HerdrApp => output("hc", &["send", pane, text], None).map(drop),
         }
     }
 
@@ -171,6 +242,18 @@ impl Host {
         let own = self.own_pane();
         match self {
             Host::Rex => None,
+            // Only agents in this terminal's own Herdr space: the person's
+            // other spaces hold unrelated work.
+            Host::HerdrApp => {
+                let own = own?;
+                let me = output("hc", &["get", &own, "--json"], None).ok()?;
+                let space = hc_space(&me)?;
+                let label = format!("herdr.space={space}");
+                let listed = output("hc", &["ls", "--json", "--label", &label], None).ok()?;
+                hc_agents(&listed)
+                    .into_iter()
+                    .find(|(terminal, _)| *terminal != own)
+            }
             Host::Herdr => {
                 let listed = output("herdr", &["pane", "list"], None).ok()?;
                 herdr_agents(&listed)
@@ -193,8 +276,22 @@ impl Host {
     }
 }
 
+/// A command for `program`. Terminal ids repeat across herdr-core sessions,
+/// so `hc` is pointed at the core that gave this terminal its id (the socket
+/// in `HC_TERMINAL_SOCKET`) unless `HC_SOCKET` already names one.
+fn command(program: &str) -> Command {
+    let mut command = Command::new(program);
+    if program == "hc"
+        && std::env::var_os("HC_SOCKET").is_none()
+        && let Some(socket) = std::env::var_os("HC_TERMINAL_SOCKET").filter(|s| !s.is_empty())
+    {
+        command.env("HC_SOCKET", socket);
+    }
+    command
+}
+
 fn run(program: &str, args: &[&str]) -> std::io::Result<std::process::Output> {
-    Command::new(program)
+    command(program)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -206,7 +303,7 @@ fn run(program: &str, args: &[&str]) -> std::io::Result<std::process::Output> {
 fn output(program: &str, args: &[&str], stdin: Option<&str>) -> Result<String, String> {
     let failed =
         |cause: String| format!("{program} {} failed: {cause}", args.first().unwrap_or(&""));
-    let mut child = Command::new(program)
+    let mut child = command(program)
         .args(args)
         .stdin(if stdin.is_some() {
             Stdio::piped()
@@ -229,6 +326,7 @@ fn output(program: &str, args: &[&str], stdin: Option<&str>) -> Result<String, S
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+        let err = hc_error(&err).unwrap_or(err);
         Err(failed(if err.is_empty() {
             out.status.to_string()
         } else {
@@ -257,6 +355,91 @@ fn herdr_pane_id(printed: &str) -> Option<String> {
     .iter()
     .find_map(|at| value.pointer(at).and_then(|id| id.as_str()))
     .map(str::to_owned)
+}
+
+/// Whether `pane` is an `hc` terminal address: `t7`, or `machine/t7`.
+fn is_hc_address(pane: &str) -> bool {
+    let local = pane.rsplit('/').next().unwrap_or(pane);
+    local.len() > 1
+        && local.starts_with('t')
+        && local[1..]
+            .chars()
+            .all(|c| c.is_ascii_digit() || c.is_ascii_lowercase())
+}
+
+/// The pane showing terminal `terminal`, in `herdr-app ls`'s JSON reply.
+fn herdr_app_pane(listed: &str, terminal: &str) -> Option<String> {
+    fn walk(value: &serde_json::Value, terminal: &str) -> Option<String> {
+        match value {
+            serde_json::Value::Object(map) => {
+                if map.get("terminal").and_then(|t| t.as_str()) == Some(terminal)
+                    && let Some(pane) = map.get("pane").and_then(|p| p.as_str())
+                {
+                    return Some(pane.to_owned());
+                }
+                map.values().find_map(|v| walk(v, terminal))
+            }
+            serde_json::Value::Array(items) => items.iter().find_map(|v| walk(v, terminal)),
+            _ => None,
+        }
+    }
+    walk(&serde_json::from_str(listed).ok()?, terminal)
+}
+
+/// The new pane and its terminal, from `herdr-app do`'s JSON reply.
+fn herdr_app_opened(printed: &str) -> Option<(String, String)> {
+    let value: serde_json::Value = serde_json::from_str(printed).ok()?;
+    let pane = value.get("pane")?.as_str()?.to_owned();
+    let terminal = value.get("terminal")?.as_str()?.to_owned();
+    Some((pane, terminal))
+}
+
+/// Whether `hc get --json` says the terminal is still running.
+fn hc_live(printed: &str) -> Option<bool> {
+    let value: serde_json::Value = serde_json::from_str(printed).ok()?;
+    Some(value.get("state")?.as_str()? == "live")
+}
+
+/// The Herdr space a terminal belongs to, from `hc get --json`.
+fn hc_space(printed: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(printed).ok()?;
+    value
+        .pointer("/labels/herdr.space")?
+        .as_str()
+        .filter(|space| !space.is_empty())
+        .map(str::to_owned)
+}
+
+/// Live terminals in `hc ls --json` running an agent CLI, with its name.
+fn hc_agents(printed: &str) -> Vec<(String, String)> {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(printed) else {
+        return Vec::new();
+    };
+    let listed = value
+        .get("terminals")
+        .and_then(|t| t.as_array())
+        .cloned()
+        .unwrap_or_default();
+    listed
+        .iter()
+        .filter(|t| t.get("state").and_then(|s| s.as_str()) == Some("live"))
+        .filter_map(|t| {
+            let address = t.get("address")?.as_str()?;
+            let name = agent::agent_name(t.get("agent")?.as_str()?)?;
+            Some((address.to_owned(), name.to_owned()))
+        })
+        .collect()
+}
+
+/// The message and hint in an `hc` error (`{"error": {...}}` on stderr).
+fn hc_error(stderr: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(stderr).ok()?;
+    let error = value.get("error")?;
+    let message = error.get("message")?.as_str()?;
+    Some(match error.get("hint").and_then(|h| h.as_str()) {
+        Some(hint) if !hint.is_empty() => format!("{message} {hint}"),
+        _ => message.to_owned(),
+    })
 }
 
 /// Every pane in `herdr pane list`'s JSON reply that Herdr knows runs an
@@ -402,6 +585,112 @@ mod tests {
             Some(Host::Rex)
         );
         assert_eq!(Host::from_env(env(&[("TMUX", "/tmp/s,1,0")])), None);
+    }
+
+    #[test]
+    fn a_herdr_app_terminal_is_found_by_its_hc_address() {
+        assert_eq!(
+            Host::from_env(env(&[("HC_TERMINAL_ID", "t7")])),
+            Some(Host::HerdrApp)
+        );
+        // herdr-core starts terminals with a clean environment, so tmux
+        // variables mean tmux runs inside the Herdr terminal.
+        assert_eq!(
+            Host::from_env(env(&[
+                ("HC_TERMINAL_ID", "t7"),
+                ("TMUX", "/tmp/s,1,0"),
+                ("TMUX_PANE", "%3"),
+            ])),
+            Some(Host::Tmux)
+        );
+        // The older herdr and Rex keep their own way of working.
+        assert_eq!(
+            Host::from_env(env(&[
+                ("HC_TERMINAL_ID", "t7"),
+                ("HERDR_ENV", "1"),
+                ("HERDR_PANE_ID", "w1:p2"),
+            ])),
+            Some(Host::Herdr)
+        );
+        assert_eq!(
+            Host::from_env(env(&[("HC_TERMINAL_ID", "t7"), ("REX_BLOCK", "b")])),
+            Some(Host::Rex)
+        );
+    }
+
+    #[test]
+    fn an_hc_address_goes_to_the_herdr_app_even_from_tmux_inside_it() {
+        let nested = [
+            ("HC_TERMINAL_ID", "t7"),
+            ("TMUX", "/tmp/s,1,0"),
+            ("TMUX_PANE", "%3"),
+        ];
+        assert_eq!(
+            Host::for_pane_from_env("t2mj", env(&nested)),
+            Some(Host::HerdrApp)
+        );
+        assert_eq!(
+            Host::for_pane_from_env("%3", env(&nested)),
+            Some(Host::Tmux)
+        );
+        assert!(is_hc_address("t7"));
+        assert!(is_hc_address("vps/t2mj"));
+        assert!(!is_hc_address("t"));
+        assert!(!is_hc_address("w1:p2"));
+        assert!(!is_hc_address("%3"));
+        assert!(!is_hc_address("tab-1"));
+    }
+
+    #[test]
+    fn herdr_app_replies_give_the_agents_pane_and_the_new_terminal() {
+        let listed = r#"{"spaces": [{"id": "sp1", "tabs": [{"id": "tb1", "terminals": [
+            {"terminal": "t1", "pane": "p0c4", "sub_agents": []},
+            {"terminal": "t12", "pane": "p1b2", "sub_agents": [{"terminal": "t13", "pane": null}]}
+        ]}]}], "recent": []}"#;
+        assert_eq!(herdr_app_pane(listed, "t12"), Some("p1b2".into()));
+        assert_eq!(herdr_app_pane(listed, "t1"), Some("p0c4".into()));
+        assert_eq!(herdr_app_pane(listed, "t13"), None);
+        assert_eq!(herdr_app_pane(listed, "t9"), None);
+        assert_eq!(
+            herdr_app_opened(r#"{"pane": "pdc4", "terminal": "t3"}"#),
+            Some(("pdc4".into(), "t3".into()))
+        );
+        assert_eq!(herdr_app_opened(r#"{"error": "no window"}"#), None);
+    }
+
+    #[test]
+    fn hc_replies_say_whether_a_terminal_lives_and_which_are_agents() {
+        assert_eq!(hc_live(r#"{"address": "t2", "state": "live"}"#), Some(true));
+        assert_eq!(
+            hc_live(r#"{"address": "t2", "state": "finished", "exit_code": 0}"#),
+            Some(false)
+        );
+        assert_eq!(hc_live("not json"), None);
+        assert_eq!(
+            hc_space(r#"{"labels": {"herdr.space": "sp45", "where": "x"}}"#),
+            Some("sp45".into())
+        );
+        assert_eq!(hc_space(r#"{"labels": {}}"#), None);
+        let listed = r#"{"hidden_finished": 0, "terminals": [
+            {"address": "t1", "agent": "zsh", "state": "live"},
+            {"address": "t2", "agent": "codex", "state": "live"},
+            {"address": "t3", "agent": "claude", "state": "finished"},
+            {"address": "t4", "agent": "claude", "state": "live"}
+        ]}"#;
+        assert_eq!(
+            hc_agents(listed),
+            vec![
+                ("t2".to_owned(), "codex".to_owned()),
+                ("t4".to_owned(), "claude".to_owned())
+            ]
+        );
+        assert_eq!(
+            hc_error(
+                r#"{"error": {"kind": "blocked", "message": "t2 is blocked (permission).", "hint": "Read its screen first."}}"#
+            ),
+            Some("t2 is blocked (permission). Read its screen first.".into())
+        );
+        assert_eq!(hc_error("plain words"), None);
     }
 
     #[test]
