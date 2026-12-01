@@ -60,12 +60,12 @@ struct PlanRequest {
     wait: bool,
 }
 
-const PLAN_USAGE: &str = "Usage: leaf plan [--wait | --print] [--reply-to <rex block>] <plan.md>
+const PLAN_USAGE: &str = "Usage: leaf plan [--wait | --print] [--reply-to <pane>] <plan.md>
 
 Opens a Markdown plan for review, block by block. The review goes to the agent
 pane that asked (--reply-to, or the one leaf finds), or to stdout with --print.
 
-Run by an agent (no terminal) inside Rex, it opens beside the agent and returns
+Run by an agent (no terminal) inside Rex, Herdr or tmux, it opens beside the agent and returns
 at once; the review arrives as the agent's next message. --wait blocks until
 the review is sent and prints it instead.";
 
@@ -80,7 +80,9 @@ fn parse_plan(args: &[String]) -> Result<PlanRequest, String> {
             "--wait" => wait = true,
             "--print" => reply = Reply::Print,
             "--reply-to" => {
-                let block = args.next().ok_or("--reply-to needs a Rex block id")?;
+                let block = args.next().ok_or(
+                    "--reply-to needs a pane: a Rex block, tmux pane or Herdr terminal such as t7",
+                )?;
                 reply = Reply::Agent(Some(block.clone()));
             }
             "--result" => {
@@ -255,14 +257,14 @@ fn drafts(
     (draft, save, failure)
 }
 
-const REVIEW_USAGE: &str = "Usage: leaf review [--wait | --print] [--reply-to <rex block>] [diff options] [path | revision | GitHub url]
+const REVIEW_USAGE: &str = "Usage: leaf review [--wait | --print] [--reply-to <pane>] [diff options] [path | revision | GitHub url]
 
 Reviews changes file by file: an overview of every changed file, notes on
 lines (C), on a file (F) and on the whole change (M), then S sends them as one
 review with a verdict. Takes the same sources as leaf diff (--staged, --branch,
 --base <ref>, a range, a patch file or a GitHub link).
 
-Run by an agent (no terminal) inside Rex, it opens beside the agent and returns
+Run by an agent (no terminal) inside Rex, Herdr or tmux, it opens beside the agent and returns
 at once; the review arrives as the agent's next message. --wait blocks until
 the review is sent and prints it instead.";
 
@@ -277,7 +279,9 @@ fn split_review(args: &[String]) -> Result<(Reply, bool, Vec<String>), String> {
             "--wait" => wait = true,
             "--print" => reply = Reply::Print,
             "--reply-to" => {
-                let block = args.next().ok_or("--reply-to needs a Rex block id")?;
+                let block = args.next().ok_or(
+                    "--reply-to needs a pane: a Rex block, tmux pane or Herdr terminal such as t7",
+                )?;
                 reply = Reply::Agent(Some(block.clone()));
             }
             "--result" => {
@@ -685,6 +689,15 @@ pub fn finish(outcome: &Outcome, reply: &Reply) -> ExitCode {
                 }
                 return ExitCode::SUCCESS;
             };
+            if let Some(pane) = pane
+                && Host::for_pane(pane) == Some(Host::HerdrApp)
+            {
+                // hc holds the review while someone is typing in that
+                // terminal, so say why this pane may stay open a while.
+                eprintln!(
+                    "leaf: sending the review to {pane}. If someone is typing there, it goes once they pause."
+                );
+            }
             let delivered = match pane {
                 Some(pane) => agent::deliver_to_pane(pane, text),
                 None => agent::deliver(text),
