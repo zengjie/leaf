@@ -34,6 +34,7 @@ _leaf() {
     'comments:List saved diff comments'
     'ask:Ask an open agent about selected text'
     'rex:Add or remove the Rex command palette actions'
+    'herdr:Add or remove the Herdr app command palette actions'
     'voice:Show or set the voice that reads aloud'
     'voices:Pick a voice from every voice there is'
     'agents:Pick the installed agent questions go to'
@@ -115,6 +116,9 @@ _leaf() {
         '--question[question to send with the selection]:question:'
       ;;
     rex | plugin)
+      _values 'action' install uninstall
+      ;;
+    herdr)
       _values 'action' install uninstall
       ;;
     voice)
