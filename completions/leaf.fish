@@ -41,6 +41,8 @@ complete -c leaf -n '__fish_seen_subcommand_from ask' -l title -x -d 'Document n
 complete -c leaf -n '__fish_seen_subcommand_from ask' -l question -x -d 'Question to send with the selection'
 complete -c leaf -n __fish_use_subcommand -a rex -d 'Add or remove the Rex command palette actions'
 complete -c leaf -n '__fish_seen_subcommand_from rex plugin' -a 'install uninstall' -d 'Rex plugin'
+complete -c leaf -n __fish_use_subcommand -a herdr -d 'Add or remove the Herdr app command palette actions'
+complete -c leaf -n '__fish_seen_subcommand_from herdr' -a 'install uninstall' -d 'Herdr app mod'
 complete -c leaf -n __fish_use_subcommand -a agents -d 'Pick the installed agent questions go to'
 complete -c leaf -n __fish_use_subcommand -a font -d 'Choose a reader font'
 complete -c leaf -n '__fish_seen_subcommand_from font; and not __fish_seen_subcommand_from list select reset --pick' -a 'list select reset --pick'

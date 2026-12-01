@@ -31,6 +31,7 @@ mod gec;
 mod github;
 mod grid;
 mod helper;
+mod herdrmod;
 mod highlight;
 mod home;
 mod hook;
@@ -134,6 +135,7 @@ macro_rules! usage {
        leaf comments [--json]
        leaf ask --title <name> [--question <text>]   (selection on stdin)
        leaf rex install | uninstall   add leaf to Rex's command palette
+       leaf herdr install | uninstall   add leaf to the Herdr app's command palette
        leaf voice [name]        show or set the voice that reads aloud
        leaf voices              pick a voice from every voice there is
        leaf font list           list installed reader fonts
@@ -534,12 +536,16 @@ fn main() -> ExitCode {
             args.first().map(String::as_str),
             args.get(1).map(String::as_str)
         ),
-        (Some("rex" | "plugin"), Some("install" | "uninstall")) | (Some("agent"), Some("setup"))
+        (
+            Some("rex" | "plugin" | "herdr"),
+            Some("install" | "uninstall")
+        ) | (Some("agent"), Some("setup"))
     ) || args
         .first()
         .is_some_and(|arg| arg == "hook" || arg == "hooks");
     if !installing {
         let _ = plugin::refresh();
+        let _ = herdrmod::refresh();
         skills::refresh();
     }
     let Some((command, rest)) = args.split_first() else {
@@ -657,6 +663,7 @@ fn main() -> ExitCode {
             ask_command(rest)
         }
         "rex" | "plugin" => plugin_command(rest),
+        "herdr" => herdr_command(rest),
         "version" | "--version" | "-V" => {
             println!("leaf {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
@@ -1443,6 +1450,36 @@ fn plugin_command(args: &[String]) -> ExitCode {
         Some(other) => {
             eprintln!("leaf: unknown command {other}. Use leaf rex install or leaf rex uninstall.");
             ExitCode::from(2)
+        }
+    }
+}
+
+/// `leaf herdr install | uninstall`: the Leaf actions in the Herdr app's palette.
+fn herdr_command(args: &[String]) -> ExitCode {
+    let done = match args.first().map(String::as_str) {
+        Some("install") => herdrmod::install(),
+        Some("uninstall") => herdrmod::uninstall(),
+        Some("-h" | "--help") | None => {
+            println!(
+                "Usage: leaf herdr install | uninstall\n\nAdds the Leaf actions to the Herdr app's command palette, or takes them out."
+            );
+            return ExitCode::SUCCESS;
+        }
+        Some(other) => {
+            eprintln!(
+                "leaf: unknown command {other}. Use `leaf herdr install` or `leaf herdr uninstall`."
+            );
+            return ExitCode::from(2);
+        }
+    };
+    match done {
+        Ok(message) => {
+            println!("{message}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("leaf: {e}");
+            ExitCode::from(1)
         }
     }
 }
