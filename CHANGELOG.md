@@ -7,6 +7,7 @@
 - The SQL drawer suggests keywords as you type, table names after `FROM` and `JOIN`, and the columns of the tables a query names. `tab` or `enter` inserts the highlighted suggestion, `up` and `down` move through the list, and `esc` closes it.
 - `leaf herdr install` adds Leaf to the Herdr app's command palette: open a document, the whiteboard, review diffs, review changes and browse pull requests in a pane beside you. Cmd-clicking a document, `.excalidraw` or `.patch` path in a Herdr terminal opens it in leaf beside that terminal. `leaf herdr uninstall` takes both out.
 - An agent running in the Herdr app, such as Codex, can run `leaf review` or `leaf plan`. The review opens in a pane to its right, and `S` sends it back to that agent's terminal, even when you're typing in another pane. The older herdr, tmux and Rex work as before.
+- In the Herdr app, math, pictures and board previews are drawn sharp with Kitty graphics instead of blurry half blocks. Herdr answers leaf's Kitty question after its other replies, so leaf now waits for that answer.
 
 ## 0.20.0
 
