@@ -2895,7 +2895,7 @@ pub fn run(path: PathBuf, board: Board, keys: Keymap<BoardAction>) -> io::Result
         SetTitle(&title)
     );
     let paint = query_paint();
-    let picker = Picker::from_query_stdio().unwrap_or_else(|_| Picker::halfblocks());
+    let picker = crate::termpics::picker();
     let pixels = match picker.protocol_type() {
         ProtocolType::Halfblocks => None,
         ProtocolType::Kitty if !picker.tmux_detected() => Some(Pixels {
