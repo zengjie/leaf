@@ -224,7 +224,7 @@ leaf plan plan.md
 leaf review --branch
 ```
 
-Your agent hands you a plan or a diff, you leave notes on lines, blocks or files, and `S` sends one review back as its next message. Hooks are installed for Claude Code, Codex, Cursor, Grok Build, Antigravity and Pi; OpenCode uses the skills. When an agent opens a review it appears in a pane beside it (needs Rex, tmux or Herdr).
+Your agent hands you a plan or a diff, you leave notes on lines, blocks or files, and `S` sends one review back as its next message. Hooks are installed for Claude Code, Codex, Cursor, Grok Build, Antigravity and Pi; OpenCode uses the skills. When an agent opens a review it appears in a pane beside it (needs Rex, tmux, the Herdr app or the older herdr).
 
 ## Rex
 
@@ -296,6 +296,16 @@ Run `amber install`: it clones the plugin, installs the matching `leaf` command 
 - Already ran `leaf rex install`? Run `leaf rex uninstall` first, or the palette lists Leaf twice.
 - Installed leaf with Homebrew? Leave out `build` and update it with `brew upgrade`.
 - leaf not on the default path (`~/.local/bin`, `~/.cargo/bin`, Homebrew)? Pass its location: `opts = { bin = { "/path/to/leaf" } }`.
+
+## Herdr
+
+```sh
+leaf herdr install
+```
+
+Adds Leaf to the Herdr app's command palette (`cmd+shift+p`, type Leaf): open documents, the whiteboard, review diffs, review changes and browse PRs. Each action opens leaf in a pane beside the focused one, in that terminal's folder. Cmd-click a PDF, EPUB, Markdown, reStructuredText, Office, CSV or TSV path in a terminal, and leaf reads it in a pane to the right of that terminal. An `.excalidraw` path opens on the whiteboard, a `.diff` or `.patch` path in the diff viewer. Other paths, and files on other machines, open as Herdr usually opens them. The actions and the link rule live in a mod at `~/.config/herdr-app/mods/leaf` (`HERDR_APP_HOME` picks another Herdr folder). `leaf herdr uninstall` takes them out.
+
+An agent in Herdr doesn't need the palette to ask for a review. When it runs `leaf review` or `leaf plan`, the review opens in a pane to its right, and `S` sends it back to that agent's terminal with `hc send`, even if you're typing in another pane. `hc` holds the review while you have an unsent draft in the agent's input, and refuses to type into an agent that's waiting on a permission prompt. Then leaf prints the review and copies it to the clipboard instead. The browser and simulator panes still need Rex.
 
 ## Development
 
