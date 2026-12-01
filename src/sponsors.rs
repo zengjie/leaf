@@ -16,7 +16,7 @@ use ratatui::layout::{Alignment, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Paragraph, Widget};
-use ratatui_image::picker::{Picker, ProtocolType};
+use ratatui_image::picker::ProtocolType;
 use serde::Deserialize;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -161,7 +161,7 @@ fn show(
         io::stdout(),
         crossterm::terminal::SetTitle("leaf · sponsors")
     );
-    let picker = Picker::from_query_stdio().unwrap_or_else(|_| Picker::halfblocks());
+    let picker = crate::termpics::picker();
     let mut kitty = (picker.protocol_type() == ProtocolType::Kitty && !picker.tmux_detected())
         .then(Kitty::default);
     let font = picker.font_size();
