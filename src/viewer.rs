@@ -4665,7 +4665,7 @@ pub(crate) fn run(
     let mut terminal = ratatui::init();
     // The title names the terminal tab; on screen it would only take rows from the text.
     let setup = execute!(io::stdout(), EnableMouseCapture, SetTitle(&doc.title));
-    let picker = Picker::from_query_stdio().unwrap_or_else(|_| Picker::halfblocks());
+    let picker = crate::termpics::picker();
     // Lets Rex's command palette find this reader; Rex drops it if leaf dies.
     remote::announce(remote::Kind::Document, &doc.title);
     let mut app = App::new(doc, options, picker);
