@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `leaf herdr install` adds Leaf to the Herdr app's command palette: open a document, the whiteboard, review diffs, review changes and browse pull requests in a pane beside you. Cmd-clicking a document, `.excalidraw` or `.patch` path in a Herdr terminal opens it in leaf beside that terminal. `leaf herdr uninstall` takes both out.
+- An agent running in the Herdr app, such as Codex, can run `leaf review` or `leaf plan`. The review opens in a pane to its right, and `S` sends it back to that agent's terminal, even when you're typing in another pane. The older herdr, tmux and Rex work as before.
 - Switching Rex sessions hides the simulator pane from the previous session. Switching back shows it again (#108).
 - When a simulator shuts down outside Leaf, its pane clears the last frame and tells you how to open it again.
 - Markdown renders LaTeX math inline and as centered equations. Dollar and backslash delimiters, GitHub's inline math syntax, and `math`, `latex`, `tex`, and `katex` fences work offline (#107).

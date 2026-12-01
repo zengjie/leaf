@@ -11,11 +11,12 @@ leaf reads PDFs, EPUBs, Markdown, saved HTML pages, Word documents, slide decks,
 
 leaf is a full-screen terminal app and your shell tool has no terminal, so a bare `leaf open …` run by you exits at once or shows nothing. Pick one of these:
 
-1. **Review commands.** `leaf plan` and `leaf review` (see the `leaf-plan` and `leaf-review` skills) open a pane beside you in Rex, tmux or Herdr and return at once. The review comes back as your next message.
+1. **Review commands.** `leaf plan` and `leaf review` (see the `leaf-plan` and `leaf-review` skills) open a pane beside you in Rex, tmux, the Herdr app or the older herdr and return at once. The review comes back as your next message.
 2. **Any other screen: open a pane beside you.**
    - Rex (`$REX_BLOCK` is set): `rex split -s "${REX_SESSION:-$REX_BLOCK}" -b "$REX_BLOCK" --split=right --focus=false -- leaf open notes.md`
    - tmux: `tmux split-window -h 'leaf open notes.md'`
    - Herdr (`HERDR_ENV=1`): use the `herdr` skill to open a pane running the command.
+   - Herdr app (`$HC_TERMINAL_ID` is set): `herdr-app do terminal.open '{"place":"right","argv":["leaf","open","notes.md"]}'`
 3. **Anywhere else.** Tell the person the exact command to run, such as `leaf diff --branch`.
 
 `rex` is on `PATH` only inside Rex panes. Outside one, leaf looks in `REX_BIN_DIR` and Rex's app folder, and `LEAF_REX` can name the binary.
