@@ -37,7 +37,7 @@ use crossterm::event::{
 use crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate, SetTitle};
 use crossterm::{execute, queue};
 use ratatui::layout::Rect;
-use ratatui_image::picker::{Picker, ProtocolType};
+use ratatui_image::picker::ProtocolType;
 use serde::{Deserialize, Serialize};
 
 use crate::browserkeys::BrowserAction;
@@ -955,10 +955,7 @@ pub fn run(
     }));
     // Cells are never drawn: ratatui only sets up the screen and puts it back.
     let _terminal = ratatui::init();
-    let picker = Picker::from_query_stdio().unwrap_or_else(|error| {
-        log.line(&format!("terminal query failed: {error}"));
-        Picker::halfblocks()
-    });
+    let picker = crate::termpics::picker();
     let font = picker.font_size();
     log.line(&format!(
         "terminal: TERM={:?} TERM_PROGRAM={:?}; graphics {:?}, tmux {}, cell {}x{} pixels",

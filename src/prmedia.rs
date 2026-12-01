@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use image::{Rgba, RgbaImage};
 use ratatui::layout::Rect;
-use ratatui_image::picker::{Picker, ProtocolType};
+use ratatui_image::picker::ProtocolType;
 use regex::{Captures, Regex};
 use resvg::{tiny_skia, usvg};
 
@@ -495,7 +495,7 @@ impl Gallery {
 
     /// Asks the terminal what it can draw. Call it once the terminal is in raw mode.
     pub fn detect() -> Self {
-        let picker = Picker::from_query_stdio().unwrap_or_else(|_| Picker::halfblocks());
+        let picker = crate::termpics::picker();
         let kitty = picker.protocol_type() == ProtocolType::Kitty && !picker.tmux_detected();
         let font = picker.font_size();
         Gallery::new(kitty, (font.width.max(1), font.height.max(1)))

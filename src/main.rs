@@ -118,6 +118,7 @@ mod stream;
 mod stroke;
 mod syntax;
 mod tempo;
+mod termpics;
 mod text;
 mod theme;
 mod typeset;
