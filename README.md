@@ -18,7 +18,7 @@ Read PDFs, Markdown, office files and web articles in the terminal, review diffs
 curl -fsSL https://leaf.dipxsy.app | sh
 ```
 
-Installs a prebuilt `leaf` to `~/.local/bin` for macOS 11+ or Linux (glibc 2.35+), x86_64 or arm64. The download is checked against its SHA-256. `LEAF_INSTALL_DIR` and `LEAF_VERSION` override the location and release. Linux needs the ALSA sound library (`libasound2t64` or `libasound2`).
+Installs a prebuilt `leaf` to `~/.local/bin` for macOS 11+ or Linux (glibc 2.35+), x86_64 or arm64. The download is checked against its SHA-256. `LEAF_INSTALL_DIR` and `LEAF_VERSION` override the location and release, and `LEAF_REPO` installs from another GitHub repository's releases, such as a fork. When the Herdr app is set up, it also runs `leaf herdr install`. Linux needs the ALSA sound library (`libasound2t64` or `libasound2`).
 
 Homebrew:
 
@@ -248,6 +248,14 @@ Run `amber install`: it clones the plugin, installs the matching `leaf` command 
 ```sh
 leaf herdr install
 ```
+
+The Herdr integration is in the `zengjie/leaf` fork. To install its release with the mod in one line:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/zengjie/leaf/main/site/public/install.sh | LEAF_REPO=zengjie/leaf sh
+```
+
+A leaf from that release runs `leaf upgrade` against the fork's releases.
 
 Adds Leaf to the Herdr app's command palette (`cmd+shift+p`, type Leaf): open documents, the whiteboard, review diffs, review changes and browse PRs. Each action opens leaf in a pane beside the focused one, in that terminal's folder. Cmd-click a file path in a terminal, and leaf reads it in a pane to the right of that terminal: documents, pictures, source code and any other text. An `.excalidraw` path opens on the whiteboard, a `.diff` or `.patch` path in the diff viewer. Folders, binary files and older Office files leaf can't read open as Herdr usually opens them. In a space on another machine, the actions and Cmd-click start the leaf installed on that machine (on its `PATH`, or in `~/.cargo/bin` or `~/.local/bin`). Install it there with `cargo install leaf-reader`; Cmd-click needs a leaf with `leaf herdr reads`. Without one, an action's pane says so, and Cmd-click opens the file as Herdr usually does. The actions and the link rule live in a mod at `~/.config/herdr-app/mods/leaf` (`HERDR_APP_HOME` picks another Herdr folder). `leaf herdr uninstall` takes them out.
 
