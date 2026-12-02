@@ -1,8 +1,9 @@
 //! Installs leaf as a mod of the Herdr app: a `leaf` folder in Herdr's `mods`.
 //! Its `mod.json` adds Leaf actions to the command palette, each starting
 //! leaf in a pane beside the focused one, in that terminal's folder, and
-//! `link.js` opens document paths Cmd-clicked in a terminal in leaf beside
-//! it. Reviews an agent asks for don't need the mod: they go through `host.rs`.
+//! `link.js` opens file paths Cmd-clicked in a terminal in leaf beside it.
+//! Both work in spaces on other machines too, with the leaf installed there.
+//! Reviews an agent asks for don't need the mod: they go through `host.rs`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -13,6 +14,20 @@ const LINK_JS: &str = include_str!("../herdr/leaf/link.js");
 /// Marks a `mods/leaf` folder as leaf's, so uninstall never removes someone
 /// else's mod of the same name.
 const MARK: &str = "leaf";
+
+/// How a palette action starts leaf: `sh -c LAUNCH leaf <bin> <args…>`. The
+/// action runs on the machine of the focused space, so the leaf that
+/// installed the mod may not be there; then the leaf on that machine's PATH,
+/// or in the usual install folders, starts instead. With none, the pane says
+/// so and stays open until Enter.
+const LAUNCH: &str = r#"bin=$1; shift
+for leaf in "$bin" "$(command -v leaf)" "$HOME/.cargo/bin/leaf" "$HOME/.local/bin/leaf" /usr/local/bin/leaf /opt/homebrew/bin/leaf; do
+  [ -n "$leaf" ] && [ -x "$leaf" ] && exec "$leaf" "$@"
+done
+echo "leaf: leaf isn't installed on $(uname -n), so this Leaf action can't start. Install it there with \`cargo install leaf-reader\`, then run the action again." >&2
+printf 'Press Enter to close this pane.' >&2
+read -r _
+"#;
 
 /// The palette actions: title, leaf's arguments, search words.
 const ACTIONS: &[(&str, &[&str], &str)] = &[
@@ -74,7 +89,10 @@ fn mod_json(bin: &Path) -> String {
     let palette: Vec<serde_json::Value> = ACTIONS
         .iter()
         .map(|(title, args, words)| {
-            let mut argv = vec![bin.clone()];
+            let mut argv: Vec<String> = ["/bin/sh", "-c", LAUNCH, "leaf", &bin]
+                .iter()
+                .map(|arg| (*arg).to_owned())
+                .collect();
             argv.extend(args.iter().map(|arg| (*arg).to_owned()));
             serde_json::json!({
                 "title": title,
@@ -88,6 +106,7 @@ fn mod_json(bin: &Path) -> String {
     let value = serde_json::json!({
         "place": "none",
         "installed_by": MARK,
+        "leaf": bin,
         "palette": palette,
         "link_handlers": [{ "kind": "file", "pattern": LINKS }],
     });
@@ -118,8 +137,10 @@ fn installed_bin(text: &str) -> Option<PathBuf> {
     if value.get("installed_by")?.as_str()? != MARK {
         return None;
     }
+    // Mods from before the launcher started the binary as the first argument.
     value
-        .pointer("/palette/0/args/argv/0")?
+        .get("leaf")
+        .or_else(|| value.pointer("/palette/0/args/argv/0"))?
         .as_str()
         .map(PathBuf::from)
 }
@@ -202,7 +223,7 @@ fn install_in(
         ));
     }
     Ok(format!(
-        "Leaf is in the Herdr app's command palette. Press cmd+shift+p and type Leaf.\n  Leaf: Open Document… browses for a file and reads it in a pane beside you.\n  Leaf: Open Whiteboard starts a new whiteboard in the pane's folder.\n  Leaf: Review Diff, Review Staged Changes and Review This Branch open the diff viewer.\n  Leaf: Review Changes reviews the changes and sends the verdict to an agent in this space.\n  Leaf: Pull Requests & Issues lists the pull requests and issues that concern you.\nCmd-click a file path in a terminal to read it in leaf beside that terminal, source code included. Folders and binary files keep Herdr's usual opener.\nAn agent in Herdr can also run `leaf review` or `leaf plan` itself: the review opens beside it and comes back as its next message.\nThe mod is in {}.",
+        "Leaf is in the Herdr app's command palette. Press cmd+shift+p and type Leaf.\n  Leaf: Open Document… browses for a file and reads it in a pane beside you.\n  Leaf: Open Whiteboard starts a new whiteboard in the pane's folder.\n  Leaf: Review Diff, Review Staged Changes and Review This Branch open the diff viewer.\n  Leaf: Review Changes reviews the changes and sends the verdict to an agent in this space.\n  Leaf: Pull Requests & Issues lists the pull requests and issues that concern you.\nCmd-click a file path in a terminal to read it in leaf beside that terminal, source code included. Folders and binary files keep Herdr's usual opener.\nIn a space on another machine, the actions and Cmd-click start the leaf installed there.\nAn agent in Herdr can also run `leaf review` or `leaf plan` itself: the review opens beside it and comes back as its next message.\nThe mod is in {}.",
         dir.display()
     ))
 }
@@ -319,7 +340,8 @@ mod tests {
         for entry in palette {
             assert_eq!(entry["command"], "terminal.open");
             assert_eq!(entry["args"]["place"], "right");
-            assert_eq!(entry["args"]["argv"][0], "/opt/my leaf/leaf");
+            assert_eq!(entry["args"]["argv"][2], LAUNCH);
+            assert_eq!(entry["args"]["argv"][4], "/opt/my leaf/leaf");
             assert!(entry["title"].as_str().unwrap().starts_with("Leaf: "));
         }
         let review = palette
@@ -328,12 +350,70 @@ mod tests {
             .unwrap();
         assert_eq!(
             review["args"]["argv"],
-            serde_json::json!(["/opt/my leaf/leaf", "review"])
+            serde_json::json!([
+                "/bin/sh",
+                "-c",
+                LAUNCH,
+                "leaf",
+                "/opt/my leaf/leaf",
+                "review"
+            ])
         );
         assert_eq!(
             installed_bin(&text),
             Some(PathBuf::from("/opt/my leaf/leaf"))
         );
+    }
+
+    #[cfg(unix)]
+    fn launch(bin: &str, home: &Path, path: &str) -> std::process::Output {
+        Command::new("/bin/sh")
+            .args(["-c", LAUNCH, "leaf", bin, "--version"])
+            .env("HOME", home)
+            .env("PATH", path)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_palette_action_starts_the_leaf_on_the_spaces_machine() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = Scratch::new("launch");
+        let fake = |path: &Path, says: &str| {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, format!("#!/bin/sh\necho {says} \"$@\"\n")).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let installed = home.0.join("mac/leaf");
+        let cargo = home.0.join(".cargo/bin/leaf");
+        fake(&installed, "installed");
+        fake(&cargo, "cargo");
+        let said = |out: std::process::Output| String::from_utf8_lossy(&out.stdout).into_owned();
+        // On the Mac that installed the mod, its leaf.
+        let here = launch(&installed.to_string_lossy(), &home.0, "/usr/bin:/bin");
+        assert_eq!(said(here), "installed --version\n");
+        // On another machine that path isn't there; the leaf in ~/.cargo/bin is.
+        let there = launch("/Users/someone/.cargo/bin/leaf", &home.0, "/usr/bin:/bin");
+        assert_eq!(said(there), "cargo --version\n");
+        // Without any leaf the pane explains, and waits (stdin is closed here).
+        // A leaf installed system-wide on this computer would start instead.
+        fs::remove_file(&cargo).unwrap();
+        if ["/usr/local/bin/leaf", "/opt/homebrew/bin/leaf"]
+            .iter()
+            .all(|path| !Path::new(path).exists())
+        {
+            let none = launch("/Users/someone/.cargo/bin/leaf", &home.0, "/usr/bin:/bin");
+            assert!(String::from_utf8_lossy(&none.stderr).contains("cargo install leaf-reader"));
+        }
+    }
+
+    #[test]
+    fn a_mod_from_before_the_launcher_still_names_its_leaf() {
+        let old =
+            r#"{"installed_by": "leaf", "palette": [{"args": {"argv": ["/opt/leaf", "review"]}}]}"#;
+        assert_eq!(installed_bin(old), Some(PathBuf::from("/opt/leaf")));
     }
 
     #[test]
@@ -349,7 +429,8 @@ mod tests {
         // Herdr searches with Rust's regex, so "." matches every path.
         assert_eq!(pattern, ".");
         // leaf, not the script, says which files it shows.
-        assert!(script.contains(r#"exec(LEAF, ["herdr", "reads", path]"#));
+        assert!(script.contains(r#"["herdr", "reads", raw]"#));
+        assert!(script.contains("exec(LEAF, args"));
     }
 
     #[test]
