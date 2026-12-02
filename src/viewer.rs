@@ -4912,10 +4912,13 @@ mod tests {
             .expect("the drawn link can be reached by the mouse");
         let start = screen.app.hit(link_cell, y).unwrap();
         assert!(range.contains(&start.offset));
+        // A cell is wider than some letters in a proportional font, so the
+        // offset right after the link may fall between two cells: the
+        // selection ends at the first one the mouse can reach.
         let end = x
             .filter_map(|x| screen.app.hit(x, y))
-            .find(|at| at.offset == range.end)
-            .unwrap();
+            .find(|at| at.offset >= range.end)
+            .expect("a cell after the link can be reached by the mouse");
         screen.app.selection = Some(Selection {
             anchor: start,
             head: end,
