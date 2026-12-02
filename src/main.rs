@@ -313,6 +313,32 @@ fn reads(path: &Path) -> bool {
     known || (office::older(path).is_none() && text::starts_as_text(path))
 }
 
+/// The file a Cmd-clicked path names, if leaf shows it. Herdr resolves local
+/// paths itself; for a terminal on another machine it hands over the text as
+/// written, so the leaf there resolves it: `~/` is the home folder, a
+/// relative path starts in `from` (the terminal's folder), and a location
+/// after the name (`:12`, `:12:5`, `:5-12`, `#L12`) is dropped when the path
+/// with it isn't a file.
+fn clicked_file(raw: &str, from: Option<&Path>) -> Option<PathBuf> {
+    let place = |text: &str| -> PathBuf {
+        let path = match (text.strip_prefix("~/"), std::env::var_os("HOME")) {
+            (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
+            _ => PathBuf::from(text),
+        };
+        match from {
+            Some(dir) if path.is_relative() => dir.join(path),
+            _ => path,
+        }
+    };
+    let location = regex::Regex::new(r"(?::\d+(?:-\d+)?(?::\d+)?|#L\d+(?:-L?\d+)?)$").ok()?;
+    let bare = location.replace(raw, "");
+    [raw, bare.as_ref()]
+        .into_iter()
+        .filter(|text| !text.is_empty())
+        .map(place)
+        .find(|path| reads(path))
+}
+
 /// Remembers the image mode, each document's highlights and bookmarks, and where each
 /// document (file or link) was left, so they come back next time. Progress that can't
 /// be read or saved is reported after the reader closes; reading goes on.
@@ -1540,16 +1566,24 @@ fn herdr_command(args: &[String]) -> ExitCode {
     let done = match args.first().map(String::as_str) {
         Some("install") => herdrmod::install(),
         Some("uninstall") => herdrmod::uninstall(),
-        // For the mod's link handler: exit 0 if leaf shows this file, 1 if not.
+        // For the mod's link handler: when leaf shows the clicked file, print
+        // this leaf and the file as JSON and exit 0; otherwise exit 1.
         Some("reads") => {
-            return match &args[1..] {
-                [path] if reads(Path::new(path)) => ExitCode::SUCCESS,
-                [_] => ExitCode::from(1),
+            let (raw, from) = match &args[1..] {
+                [raw] => (raw, None),
+                [raw, flag, dir] if flag == "--from" => (raw, Some(Path::new(dir))),
                 _ => {
-                    eprintln!("Usage: leaf herdr reads <path>");
-                    ExitCode::from(2)
+                    eprintln!("Usage: leaf herdr reads <path> [--from <folder>]");
+                    return ExitCode::from(2);
                 }
             };
+            let Some(file) = clicked_file(raw, from) else {
+                return ExitCode::from(1);
+            };
+            let leaf = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("leaf"));
+            let file = std::path::absolute(&file).unwrap_or(file);
+            println!("{}", serde_json::json!({ "leaf": leaf, "path": file }));
+            return ExitCode::SUCCESS;
         }
         Some("-h" | "--help") | None => {
             println!(
@@ -1948,6 +1982,35 @@ mod tests {
         ];
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(seen, [true, true, true, false, false, false, false]);
+    }
+
+    #[test]
+    fn a_path_clicked_on_another_machine_is_found_from_its_terminals_folder() {
+        let dir = std::env::temp_dir().join(format!("leaf-clicked-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/main.rs"), "fn main() {}\n").unwrap();
+        // A name that really ends in a colon and digits stays whole.
+        std::fs::write(dir.join("notes:2"), "words\n").unwrap();
+        let from = Some(dir.as_path());
+        let absolute = dir.join("src/main.rs").to_string_lossy().into_owned();
+        let found = [
+            clicked_file("src/main.rs", from),
+            clicked_file("src/main.rs:12", from),
+            clicked_file("src/main.rs:12:5", from),
+            clicked_file("src/main.rs:5-12", from),
+            clicked_file("src/main.rs#L5-L12", from),
+            clicked_file(&absolute, None),
+            clicked_file("notes:2", from),
+            clicked_file("src", from),
+            clicked_file("src/missing.rs:3", from),
+            // Without the terminal's folder, a relative path isn't found there.
+            clicked_file("notes:2", None),
+        ];
+        std::fs::remove_dir_all(&dir).unwrap();
+        let main = Some(dir.join("src/main.rs"));
+        let mut expected = vec![main; 6];
+        expected.extend([Some(dir.join("notes:2")), None, None, None]);
+        assert_eq!(found.to_vec(), expected);
     }
 
     #[test]
