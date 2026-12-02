@@ -42,6 +42,17 @@ fn is_text(bytes: &[u8]) -> bool {
     }
 }
 
+/// Whether the file at `path` starts as text, reading only its first `SNIFF`
+/// bytes. A file that can't be read isn't text.
+pub fn starts_as_text(path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut head = Vec::with_capacity(SNIFF);
+    file.take(SNIFF as u64).read_to_end(&mut head).is_ok() && is_text(&head)
+}
+
 /// All of `file`, or `None` when its first `SNIFF` bytes aren't text. The
 /// rest is read only after the start passes, so a large binary file is
 /// refused without loading it.

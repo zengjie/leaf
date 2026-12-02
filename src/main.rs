@@ -291,6 +291,28 @@ fn load_file(path: &Path) -> Result<Doc, String> {
     text::open(path).map_err(|e| e.to_string())
 }
 
+/// Whether `leaf <path>` would show the file rather than refuse it: the same
+/// choice `load_file` makes, without reading more than the start of a text
+/// file. The Herdr link handler asks this before it takes a Cmd-click, so a
+/// folder or a binary file keeps Herdr's usual opener.
+fn reads(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    let target = path.to_string_lossy();
+    let lower = target.to_ascii_lowercase();
+    let known = [".pdf", ".epub", ".md", ".markdown"]
+        .iter()
+        .any(|ext| lower.ends_with(ext))
+        || is_board(&target)
+        || is_patch(path)
+        || rst::is_rst(path)
+        || html::is_html(path)
+        || picture::is_picture(path)
+        || office::Kind::of(path).is_some();
+    known || (office::older(path).is_none() && text::starts_as_text(path))
+}
+
 /// Remembers the image mode, each document's highlights and bookmarks, and where each
 /// document (file or link) was left, so they come back next time. Progress that can't
 /// be read or saved is reported after the reader closes; reading goes on.
@@ -1518,6 +1540,17 @@ fn herdr_command(args: &[String]) -> ExitCode {
     let done = match args.first().map(String::as_str) {
         Some("install") => herdrmod::install(),
         Some("uninstall") => herdrmod::uninstall(),
+        // For the mod's link handler: exit 0 if leaf shows this file, 1 if not.
+        Some("reads") => {
+            return match &args[1..] {
+                [path] if reads(Path::new(path)) => ExitCode::SUCCESS,
+                [_] => ExitCode::from(1),
+                _ => {
+                    eprintln!("Usage: leaf herdr reads <path>");
+                    ExitCode::from(2)
+                }
+            };
+        }
         Some("-h" | "--help") | None => {
             println!(
                 "Usage: leaf herdr install | uninstall\n\nAdds the Leaf actions to the Herdr app's command palette, or takes them out."
@@ -1888,6 +1921,33 @@ mod tests {
                 },
             },
         }
+    }
+
+    #[test]
+    fn herdr_hands_leaf_text_and_documents_but_not_folders_or_binaries() {
+        let dir = std::env::temp_dir().join(format!("leaf-reads-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |name: &str, bytes: &[u8]| {
+            let path = dir.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        let code = file("main.rs", b"fn main() {}\n");
+        let notes = file("NOTES", b"plain words\n");
+        let pdf = file("paper.pdf", b"%PDF-1.7");
+        let binary = file("tool", b"\x7fELF\0\0\x01");
+        let old_word = file("old.doc", b"plain words\n");
+        let seen = [
+            reads(&code),
+            reads(&notes),
+            reads(&pdf),
+            reads(&binary),
+            reads(&old_word),
+            reads(&dir),
+            reads(&dir.join("missing.md")),
+        ];
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(seen, [true, true, true, false, false, false, false]);
     }
 
     #[test]
