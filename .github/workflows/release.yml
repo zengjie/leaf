@@ -11,6 +11,9 @@
 # A stable release also bumps Formula/leaf.rb in DeepanshuMishraa/homebrew-tap,
 # pushed with the HOMEBREW_TAP_DEPLOY_KEY secret (a write deploy key on the tap).
 #
+# A fork releases the same way: its builds upgrade from, and install.sh is
+# checked against, the fork's own releases, and the tap is left alone.
+#
 # Pull requests run only `cargo build --locked`. The complete release workflow
 # runs only when a v tag is pushed.
 
@@ -138,6 +141,8 @@ jobs:
     env:
       VERSION: ${{ needs.check.outputs.version }}
       TARGET: ${{ matrix.target }}
+      # `leaf upgrade` installs releases from the repository that built it.
+      LEAF_RELEASE_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v7
 
@@ -295,7 +300,8 @@ jobs:
     name: Bump the Homebrew formula
     needs: [check, release]
     # Pre-releases stay out of the tap, as they stay out of `releases/latest`.
-    if: ${{ !contains(needs.check.outputs.version, '-') }}
+    # A fork's releases stay out of it too.
+    if: ${{ github.repository == 'DeepanshuMishraa/leaf' && !contains(needs.check.outputs.version, '-') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -338,6 +344,7 @@ jobs:
         os: [macos-15, ubuntu-22.04, ubuntu-24.04-arm]
     env:
       VERSION: ${{ needs.check.outputs.version }}
+      LEAF_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v7
 
