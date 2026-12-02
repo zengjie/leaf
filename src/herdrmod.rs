@@ -53,9 +53,10 @@ const ACTIONS: &[(&str, &[&str], &str)] = &[
     ),
 ];
 
-/// The paths a Cmd-click hands to leaf: documents it reads, whiteboards and
-/// patches. Code, pictures and web pages keep Herdr's usual opener.
-const LINKS: &str = r"(?i)\.(pdf|epub|md|markdown|rst|docx|docm|pptx|pptm|ppsx|xlsx|xlsm|xls|ods|odt|csv|tsv|excalidraw|diff|patch)$";
+/// The paths a Cmd-click offers to leaf: every local file. `link.js` asks
+/// `leaf herdr reads` and passes folders and files leaf refuses (binaries,
+/// old Office formats) back to Herdr's usual opener.
+const LINKS: &str = ".";
 
 /// Herdr's folder: `HERDR_APP_HOME`, else `~/.config/herdr-app`.
 fn herdr_home() -> Result<PathBuf, String> {
@@ -201,7 +202,7 @@ fn install_in(
         ));
     }
     Ok(format!(
-        "Leaf is in the Herdr app's command palette. Press cmd+shift+p and type Leaf.\n  Leaf: Open Document… browses for a file and reads it in a pane beside you.\n  Leaf: Open Whiteboard starts a new whiteboard in the pane's folder.\n  Leaf: Review Diff, Review Staged Changes and Review This Branch open the diff viewer.\n  Leaf: Review Changes reviews the changes and sends the verdict to an agent in this space.\n  Leaf: Pull Requests & Issues lists the pull requests and issues that concern you.\nCmd-click a PDF, EPUB, Markdown, Office, CSV, .excalidraw or .patch path in a terminal to open it in leaf beside that terminal.\nAn agent in Herdr can also run `leaf review` or `leaf plan` itself: the review opens beside it and comes back as its next message.\nThe mod is in {}.",
+        "Leaf is in the Herdr app's command palette. Press cmd+shift+p and type Leaf.\n  Leaf: Open Document… browses for a file and reads it in a pane beside you.\n  Leaf: Open Whiteboard starts a new whiteboard in the pane's folder.\n  Leaf: Review Diff, Review Staged Changes and Review This Branch open the diff viewer.\n  Leaf: Review Changes reviews the changes and sends the verdict to an agent in this space.\n  Leaf: Pull Requests & Issues lists the pull requests and issues that concern you.\nCmd-click a file path in a terminal to read it in leaf beside that terminal, source code included. Folders and binary files keep Herdr's usual opener.\nAn agent in Herdr can also run `leaf review` or `leaf plan` itself: the review opens beside it and comes back as its next message.\nThe mod is in {}.",
         dir.display()
     ))
 }
@@ -336,7 +337,7 @@ mod tests {
     }
 
     #[test]
-    fn cmd_clicked_documents_open_in_this_leaf_and_code_does_not() {
+    fn every_cmd_clicked_file_is_offered_to_this_leaf_which_decides() {
         let script = link_js(Path::new("/opt/my \"leaf\"/leaf"));
         assert!(script.contains(r#"const LEAF = "/opt/my \"leaf\"/leaf";"#));
         assert!(!script.contains("__LEAF__"));
@@ -345,28 +346,10 @@ mod tests {
         assert_eq!(value["link_handlers"][0]["kind"], "file");
         let pattern = value["link_handlers"][0]["pattern"].as_str().unwrap();
         assert_eq!(pattern, LINKS);
-        // Herdr matches with Rust's regex; these are the extensions it should hand over.
-        let rule = pattern
-            .trim_start_matches(r"(?i)\.(")
-            .trim_end_matches(")$")
-            .split('|')
-            .collect::<Vec<_>>();
-        for ext in [
-            "pdf",
-            "epub",
-            "md",
-            "docx",
-            "pptx",
-            "xlsx",
-            "csv",
-            "excalidraw",
-            "patch",
-        ] {
-            assert!(rule.contains(&ext), "{ext} should open in leaf");
-        }
-        for ext in ["rs", "py", "html", "png", "json", "txt"] {
-            assert!(!rule.contains(&ext), "{ext} should keep Herdr's opener");
-        }
+        // Herdr searches with Rust's regex, so "." matches every path.
+        assert_eq!(pattern, ".");
+        // leaf, not the script, says which files it shows.
+        assert!(script.contains(r#"exec(LEAF, ["herdr", "reads", path]"#));
     }
 
     #[test]
