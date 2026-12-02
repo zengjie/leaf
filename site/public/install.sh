@@ -6,6 +6,9 @@
 # Settings, as environment variables:
 #   LEAF_VERSION=0.12.0           a release other than the newest
 #   LEAF_INSTALL_DIR=/usr/local/bin   where the leaf command goes (default ~/.local/bin)
+#   LEAF_REPO=owner/leaf          the GitHub repository to install from (default below)
+#
+# When the Herdr app is set up here, the Leaf mod goes in too (`leaf herdr install`).
 #
 # The archive is checked against its published SHA-256 and the binary is run
 # once before it replaces anything, so a failed install leaves things as they
@@ -16,7 +19,7 @@
 
 set -eu
 
-REPO="DeepanshuMishraa/leaf"
+REPO=${LEAF_REPO:-DeepanshuMishraa/leaf}
 
 say() { printf '%s\n' "$*"; }
 fail() {
@@ -119,6 +122,17 @@ sha256() { # file → hex digest
   fi
 }
 
+# Adds the Leaf actions and Cmd-click to the Herdr app, when it's set up on
+# this machine. A leaf without `leaf herdr` only gets a note.
+herdr_mod() { # leaf binary
+  [ -d "${HERDR_APP_HOME:-$HOME/.config/herdr-app}" ] || return 0
+  if "$1" herdr install >/dev/null 2>&1; then
+    say "Added Leaf to the Herdr app: press cmd+shift+p and type Leaf, or Cmd-click a file path in a terminal."
+  else
+    say "Note: Leaf isn't in the Herdr app. Run \`leaf herdr install\` to see why."
+  fi
+}
+
 main() {
   has tar || fail "needs tar to unpack leaf."
   has uname || fail "needs uname to tell which leaf to download."
@@ -136,6 +150,7 @@ main() {
     current=$("$existing" version 2>/dev/null || true)
     if [ "$current" = "leaf $version" ]; then
       say "leaf $version is already installed at $existing; it's the newest release."
+      herdr_mod "$existing"
       return 0
     fi
     real=$(resolve "$existing")
@@ -210,6 +225,7 @@ main() {
       say "  fish:     fish_add_path $dir"
       ;;
   esac
+  herdr_mod "$dest"
   say ""
   say "Run leaf --help to start. leaf upgrade installs new releases."
 }

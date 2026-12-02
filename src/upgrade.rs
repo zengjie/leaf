@@ -17,7 +17,13 @@ use sha2::{Digest, Sha256};
 
 use crate::spinner;
 
-const REPO: &str = "DeepanshuMishraa/leaf";
+/// The GitHub repository whose releases `leaf upgrade` installs. The release
+/// workflow builds with `LEAF_RELEASE_REPO` set to the repository it runs in,
+/// so a fork's releases upgrade from that fork.
+const REPO: &str = match option_env!("LEAF_RELEASE_REPO") {
+    Some(repo) => repo,
+    None => "DeepanshuMishraa/leaf",
+};
 const USER_AGENT: &str = concat!("leaf/", env!("CARGO_PKG_VERSION"));
 /// A release archive larger than this is refused rather than held in memory.
 const MAX_ARCHIVE: u64 = 256 * 1024 * 1024;
