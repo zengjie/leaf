@@ -23,7 +23,7 @@
 - `t` in the player opens the library: every track `leaf play` saved, newest first, in a sidebar. `j/k` move, and `enter` or a click switches to the track at once. Rebind its keys under `[keys.audio_library]`.
 - `leaf herdr install` adds Leaf to the Herdr app's command palette: open a document, the whiteboard, review diffs, review changes and browse pull requests in a pane beside you. Cmd-clicking a file path in a Herdr terminal opens it in leaf beside that terminal, source code included. Folders and binary files keep Herdr's usual opener. In a space on another machine, both start the leaf installed there. `leaf herdr uninstall` takes both out.
 - An agent running in the Herdr app, such as Codex, can run `leaf review` or `leaf plan`. The review opens in a pane to its right, and `S` sends it back to that agent's terminal, even when you're typing in another pane. The older herdr, tmux and Rex work as before.
-- In the Herdr app, math, pictures and board previews are drawn sharp with Kitty graphics instead of blurry half blocks. Herdr answers leaf's Kitty question after its other replies, so leaf now waits for that answer.
+- In the Herdr app, math, pictures and board previews are drawn sharp with Kitty graphics instead of blurry half blocks. Herdr answers leaf's Kitty question after its other replies, and only once its window shows the new pane, so leaf asks again for up to a second until that answer comes.
 - The install script takes `LEAF_REPO` to install another repository's releases, and adds the Leaf mod when the Herdr app is set up. A release built in a fork upgrades from that fork with `leaf upgrade`.
 
 ## 0.20.1
