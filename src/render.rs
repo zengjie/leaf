@@ -1209,6 +1209,7 @@ impl Ctx<'_> {
             && !runs
                 .iter()
                 .any(|r| r.math.is_some() || r.style.add_modifier.contains(Modifier::UNDERLINED))
+            && font::covers(&text)
             && font::width(&text) <= width as usize
         {
             let w = font::width(&text) as u16;
@@ -2091,6 +2092,13 @@ mod tests {
         assert_eq!(rows[1], "█ █ █");
         assert_eq!(rows[4], "Text");
         assert_eq!(draw("## Sub", 40), vec!["", "Sub", ""]);
+    }
+
+    #[test]
+    fn a_title_the_large_letters_lack_is_drawn_as_text() {
+        // `draw` puts a space in the second column of a wide character.
+        assert_eq!(draw("# 中文标题", 40), vec!["", "中 文 标 题", ""]);
+        assert_eq!(draw("# Leaf 介绍", 40), vec!["", "Leaf 介 绍", ""]);
     }
 
     #[test]
