@@ -68,6 +68,12 @@ fn glyph(c: char) -> Option<[&'static str; 2]> {
         .map(|(_, rows)| *rows)
 }
 
+/// Whether the font has a letter for every character of `text`. Titles in
+/// Chinese, Cyrillic or with accents don't fit it, and would come out blank.
+pub fn covers(text: &str) -> bool {
+    text.chars().all(|c| glyph(c).is_some())
+}
+
 /// Width in columns of `text` set in the font. Letters are a column apart;
 /// a character the font lacks takes a space's width.
 pub fn width(text: &str) -> usize {
@@ -107,5 +113,13 @@ mod tests {
         assert_eq!(top, "█ █ █");
         assert_eq!(bottom, "█▀█ █");
         assert_eq!(width("hi"), 5);
+    }
+
+    #[test]
+    fn only_titles_made_of_its_letters_are_covered() {
+        assert!(covers("Leaf 0.20: Hi!"));
+        assert!(!covers("中文标题"));
+        assert!(!covers("Leaf 介绍"));
+        assert!(!covers("Café"));
     }
 }
