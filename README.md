@@ -311,7 +311,7 @@ The Herdr integration is in the `zengjie/leaf` fork. To install its release with
 curl -fsSL https://raw.githubusercontent.com/zengjie/leaf/main/site/public/install.sh | LEAF_REPO=zengjie/leaf sh
 ```
 
-A leaf from that release runs `leaf upgrade` against the fork's releases.
+A leaf from that release runs `leaf upgrade` against the fork's releases. The fork numbers its releases after the upstream release they're built on, with a count of its own: `0.20.2-fork.1`, then `0.20.2-fork.2`, then `0.20.3-fork.3` once it moves to upstream's 0.20.3. A copy installed before 0.20.2-fork.1 can't read these numbers, so run the line above once more to move to it.
 
 Adds Leaf to the Herdr app's command palette (`cmd+shift+p`, type Leaf): open documents, the whiteboard, review diffs, review changes and browse PRs. Each action opens leaf in a pane beside the focused one, in that terminal's folder. Cmd-click a file path in a terminal, and leaf reads it in a pane to the right of that terminal: documents, pictures, source code and any other text. An `.excalidraw` path opens on the whiteboard, a `.diff` or `.patch` path in the diff viewer. Folders, binary files and older Office files leaf can't read open as Herdr usually opens them. In a space on another machine, the actions and Cmd-click start the leaf installed on that machine (on its `PATH`, or in `~/.cargo/bin` or `~/.local/bin`). Install it there with `cargo install leaf-reader`; Cmd-click needs a leaf with `leaf herdr reads`. Without one, an action's pane says so, and Cmd-click opens the file as Herdr usually does. The actions and the link rule live in a mod at `~/.config/herdr-app/mods/leaf` (`HERDR_APP_HOME` picks another Herdr folder). `leaf herdr uninstall` takes them out.
 
