@@ -52,6 +52,11 @@ pub fn picker() -> Picker {
 }
 
 /// Whether this runs in a Herdr app terminal, and not in tmux inside one.
+pub fn herdr() -> bool {
+    in_herdr(|name| std::env::var(name).ok().filter(|v| !v.is_empty()))
+}
+
+/// Whether this runs in a Herdr app terminal, and not in tmux inside one.
 fn in_herdr(var: impl Fn(&str) -> Option<String>) -> bool {
     var("HC_TERMINAL_ID").is_some() && var("TMUX").is_none()
 }

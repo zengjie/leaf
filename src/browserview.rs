@@ -894,10 +894,23 @@ impl App {
     }
 
     fn mouse(&mut self, event: MouseEvent) {
+        let (x, y) = self.pixel(&event);
         if matches!(event.kind, MouseEventKind::Down(_)) {
             self.input_at.get_or_insert_with(std::time::Instant::now);
+            // Where a press lands, to tell a mouse reported in other units
+            // than the cells: the terminal's numbers, and the pixel in the
+            // frame they became.
+            self.log.line(&format!(
+                "press at column {} row {} ({} mouse), pixel {x},{y} of {:?}",
+                event.column,
+                event.row,
+                if self.pixel_mouse { "pixel" } else { "cell" },
+                self.grid
+                    .lock()
+                    .map(|grid| grid.pixels())
+                    .unwrap_or_default()
+            ));
         }
-        let (x, y) = self.pixel(&event);
         let held = mods(event.modifiers);
         let step = 3 * i32::from(self.cell.1 * self.up) / self.reduce as i32;
         let mouse = |action, button: MouseButton, mods| Command::Mouse {
@@ -1229,7 +1242,12 @@ pub fn show(pane: Pane, log: &BrowserLog) -> Result<(), ViewFailed> {
         ratatui::restore();
         return Err(ViewFailed::NoGraphics);
     }
-    let pixel_mouse = pixel_mouse_supported();
+    // The Herdr app can report its cells in points (8x18 on a Retina
+    // screen) and the mouse in pixels, and nothing it answers tells which:
+    // read as points, every click landed twice as far from the corner,
+    // past the buttons and the phone. Cells are the same unit for both.
+    let in_points = font.height < 24 && screen_scale() > 1;
+    let pixel_mouse = pixel_mouse_supported() && !(crate::termpics::herdr() && in_points);
     let light = crate::viewer::query_color_scheme();
     let enhanced = crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false);
     log.line(&format!(
