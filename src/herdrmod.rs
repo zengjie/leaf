@@ -3,6 +3,12 @@
 //! leaf in a pane beside the focused one, in that terminal's folder, and
 //! `link.js` opens file paths Cmd-clicked in a terminal in leaf beside it.
 //! Both work in spaces on other machines too, with the leaf installed there.
+//! On macOS the palette also opens `leaf browser`, beside the focused pane or
+//! in a floating window, and a Cmd-clicked link to a server on this computer
+//! (`http://localhost:3000`) opens in that window. `main.js` opens the window
+//! when the mod is opened with `mod.open`. A second mod, `leaf-selection`,
+//! reads the text selected in a terminal in that window (Leaf: Read
+//! Selection).
 //! Reviews an agent asks for don't need the mod: they go through `host.rs`.
 
 use std::fs;
@@ -11,9 +17,20 @@ use std::process::{Command, Stdio};
 
 const MAIN_JS: &str = include_str!("../herdr/leaf/main.js");
 const LINK_JS: &str = include_str!("../herdr/leaf/link.js");
-/// Marks a `mods/leaf` folder as leaf's, so uninstall never removes someone
-/// else's mod of the same name.
+const SELECTION_JS: &str = include_str!("../herdr/leaf-selection/main.js");
+/// Marks a mod folder as leaf's, so uninstall never removes someone else's
+/// mod of the same name.
 const MARK: &str = "leaf";
+
+/// The mod folders leaf writes in Herdr's `mods`.
+const LEAF_MOD: &str = "leaf";
+const SELECTION_MOD: &str = "leaf-selection";
+
+/// What `mod.open` shows while a launcher mod starts leaf in a window: a
+/// view too small to see, which closes itself.
+fn launcher_overlay() -> serde_json::Value {
+    serde_json::json!({ "width": 1, "height": 1, "frame": "none" })
+}
 
 /// How a palette action starts leaf: `sh -c LAUNCH leaf <bin> <args…>`. The
 /// action runs on the machine of the focused space, so the leaf that
@@ -68,6 +85,43 @@ const ACTIONS: &[(&str, &[&str], &str)] = &[
     ),
 ];
 
+/// The palette actions for what runs only on macOS: the browser and the
+/// simulators. Each opens beside the focused pane, as the others do.
+const MAC_ACTIONS: &[(&str, &[&str], &str)] = &[
+    (
+        "Leaf: Open Browser",
+        &["browser"],
+        "leaf browser web page url localhost dev server preview webkit",
+    ),
+    (
+        "Leaf: Open Simulator…",
+        &["sim", "open"],
+        "leaf simulator ios iphone xcode android emulator device app simctl 3d",
+    ),
+    (
+        "Leaf: Open Android Simulator",
+        &["sim", "open", "--android"],
+        "leaf simulator android emulator adb pixel galaxy device app 3d",
+    ),
+];
+
+/// The palette action that reads the selected text in a window.
+const SELECTION_ACTION: (&str, &str) = (
+    "Leaf: Read Selection",
+    "leaf read selection selected text markdown agent answer output window",
+);
+
+/// The palette action that opens `leaf browser` in a floating window.
+const BROWSER_WINDOW_ACTION: (&str, &str) = (
+    "Leaf: Open Browser in a Window",
+    "leaf browser web page url localhost dev server preview webkit float floating window",
+);
+
+/// The links a Cmd-click offers to `leaf browser`: http and https links to a
+/// server on this computer. Other links open in the person's own browser.
+const LOCAL_URLS: &str =
+    r"^https?://(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|[^/:]+\.localhost)(:[0-9]+)?([/?#]|$)";
+
 /// The paths a Cmd-click offers to leaf: every local file. `link.js` asks
 /// `leaf herdr reads` and passes folders and files leaf refuses (binaries,
 /// old Office formats) back to Herdr's usual opener.
@@ -86,8 +140,14 @@ fn herdr_home() -> Result<PathBuf, String> {
 /// `mod.json` for the leaf at `bin`.
 fn mod_json(bin: &Path) -> String {
     let bin = bin.display().to_string();
-    let palette: Vec<serde_json::Value> = ACTIONS
+    let mac: &[(&str, &[&str], &str)] = if cfg!(target_os = "macos") {
+        MAC_ACTIONS
+    } else {
+        &[]
+    };
+    let mut palette: Vec<serde_json::Value> = ACTIONS
         .iter()
+        .chain(mac)
         .map(|(title, args, words)| {
             let mut argv: Vec<String> = ["/bin/sh", "-c", LAUNCH, "leaf", &bin]
                 .iter()
@@ -103,31 +163,88 @@ fn mod_json(bin: &Path) -> String {
             })
         })
         .collect();
+    let opens = |(title, words): (&str, &str), name: &str| {
+        serde_json::json!({
+            "title": title,
+            "command": "mod.open",
+            "args": { "name": name },
+            "group": "Leaf",
+            "words": words,
+        })
+    };
+    if !mac.is_empty() {
+        palette.push(opens(BROWSER_WINDOW_ACTION, LEAF_MOD));
+    }
+    palette.push(opens(SELECTION_ACTION, SELECTION_MOD));
     let value = serde_json::json!({
         "place": "none",
+        "overlay": launcher_overlay(),
         "installed_by": MARK,
         "leaf": bin,
         "palette": palette,
-        "link_handlers": [{ "kind": "file", "pattern": LINKS }],
+        "link_handlers": link_handlers(cfg!(target_os = "macos")),
     });
     let mut text = serde_json::to_string_pretty(&value).unwrap_or_default();
     text.push('\n');
     text
 }
 
-/// `link.js` for the leaf at `bin`.
-fn link_js(bin: &Path) -> String {
-    let quoted = serde_json::to_string(&bin.display().to_string()).unwrap_or_default();
-    LINK_JS.replace("\"__LEAF__\"", &quoted)
+/// Which Cmd-clicks Herdr passes to `link.js`: every file, and with the
+/// browser, links to this computer's servers.
+fn link_handlers(browser: bool) -> serde_json::Value {
+    let mut rules = vec![serde_json::json!({ "kind": "file", "pattern": LINKS })];
+    if browser {
+        rules.push(serde_json::json!({ "kind": "url", "pattern": LOCAL_URLS }));
+    }
+    serde_json::Value::Array(rules)
 }
 
-/// Every file leaf writes into the mod folder, with its text.
-fn files(bin: &Path) -> [(&'static str, String); 3] {
+/// A script with the path of the leaf at `bin` in place of `"__LEAF__"`.
+fn with_leaf(script: &str, bin: &Path) -> String {
+    let quoted = serde_json::to_string(&bin.display().to_string()).unwrap_or_default();
+    script.replace("\"__LEAF__\"", &quoted)
+}
+
+/// `link.js` for the leaf at `bin`.
+fn link_js(bin: &Path) -> String {
+    with_leaf(LINK_JS, bin)
+}
+
+/// `mod.json` for the leaf-selection mod.
+fn selection_json(bin: &Path) -> String {
+    let value = serde_json::json!({
+        "place": "none",
+        "installed_by": MARK,
+        "leaf": bin.display().to_string(),
+        "overlay": launcher_overlay(),
+    });
+    let mut text = serde_json::to_string_pretty(&value).unwrap_or_default();
+    text.push('\n');
+    text
+}
+
+/// A mod folder leaf writes, and its files with their text. `mod.json` is
+/// last, so a mod.json that's there means the scripts are too.
+type Mod = (&'static str, Vec<(&'static str, String)>);
+
+/// Every mod folder leaf writes.
+fn mods(bin: &Path) -> [Mod; 2] {
     [
-        ("main.js", MAIN_JS.to_owned()),
-        ("link.js", link_js(bin)),
-        // Last, so a mod.json that's there means the scripts are too.
-        ("mod.json", mod_json(bin)),
+        (
+            LEAF_MOD,
+            vec![
+                ("main.js", with_leaf(MAIN_JS, bin)),
+                ("link.js", link_js(bin)),
+                ("mod.json", mod_json(bin)),
+            ],
+        ),
+        (
+            SELECTION_MOD,
+            vec![
+                ("main.js", SELECTION_JS.to_owned()),
+                ("mod.json", selection_json(bin)),
+            ],
+        ),
     ]
 }
 
@@ -189,42 +306,71 @@ fn install_in(
             home.display()
         ));
     }
-    let dir = home.join("mods").join("leaf");
-    if let Ok(text) = fs::read_to_string(dir.join("mod.json"))
-        && installed_bin(&text).is_none()
-    {
-        return Err(format!(
-            "{} holds a mod leaf didn't write, so it was left alone. Move it, then run `leaf herdr install` again.",
-            dir.display()
-        ));
-    }
-    let next = files(bin);
-    let before: Vec<Option<String>> = next
-        .iter()
-        .map(|(name, _)| fs::read_to_string(dir.join(name)).ok())
-        .collect();
-    let write = || -> std::io::Result<()> {
-        fs::create_dir_all(&dir)?;
-        next.iter()
-            .try_for_each(|(name, text)| fs::write(dir.join(name), text))
-    };
-    write().map_err(|e| format!("couldn't write {} ({e})", dir.display()))?;
-    if let Err(said) = check(&dir) {
-        // Put back what was there, so Herdr keeps loading the last good mod.
-        for ((name, _), old) in next.iter().zip(&before) {
-            let _ = match old {
-                Some(text) => fs::write(dir.join(name), text),
-                None => fs::remove_file(dir.join(name)),
-            };
+    let next = mods(bin);
+    for (name, _) in &next {
+        let dir = home.join("mods").join(name);
+        if let Ok(text) = fs::read_to_string(dir.join("mod.json"))
+            && installed_bin(&text).is_none()
+        {
+            return Err(format!(
+                "{} holds a mod leaf didn't write, so it was left alone. Move it, then run `leaf herdr install` again.",
+                dir.display()
+            ));
         }
-        let _ = fs::remove_dir(&dir);
-        return Err(format!(
-            "Herdr didn't accept the Leaf mod, so nothing was changed. `herdr-app check` said: {said}"
-        ));
     }
+    let before: Vec<Vec<Option<String>>> = next
+        .iter()
+        .map(|(name, files)| {
+            let dir = home.join("mods").join(name);
+            files
+                .iter()
+                .map(|(file, _)| fs::read_to_string(dir.join(file)).ok())
+                .collect()
+        })
+        .collect();
+    // Put back what was there, so Herdr keeps loading the last good mods.
+    let restore = || {
+        for ((name, files), old) in next.iter().zip(&before) {
+            let dir = home.join("mods").join(name);
+            for ((file, _), old) in files.iter().zip(old) {
+                let _ = match old {
+                    Some(text) => fs::write(dir.join(file), text),
+                    None => fs::remove_file(dir.join(file)),
+                };
+            }
+            let _ = fs::remove_dir(&dir);
+        }
+    };
+    for (name, files) in &next {
+        let dir = home.join("mods").join(name);
+        let write = || -> std::io::Result<()> {
+            fs::create_dir_all(&dir)?;
+            files
+                .iter()
+                .try_for_each(|(file, text)| fs::write(dir.join(file), text))
+        };
+        if let Err(e) = write() {
+            restore();
+            return Err(format!("couldn't write {} ({e})", dir.display()));
+        }
+    }
+    for (name, _) in &next {
+        if let Err(said) = check(&home.join("mods").join(name)) {
+            restore();
+            return Err(format!(
+                "Herdr didn't accept the Leaf mod, so nothing was changed. `herdr-app check` said: {said}"
+            ));
+        }
+    }
+    let dir = home.join("mods").join(LEAF_MOD);
     Ok(format!(
-        "Leaf is in the Herdr app's command palette. Press cmd+shift+p and type Leaf.\n  Leaf: Open Document… browses for a file and reads it in a pane beside you.\n  Leaf: Open Whiteboard starts a new whiteboard in the pane's folder.\n  Leaf: Review Diff, Review Staged Changes and Review This Branch open the diff viewer.\n  Leaf: Review Changes reviews the changes and sends the verdict to an agent in this space.\n  Leaf: Pull Requests & Issues lists the pull requests and issues that concern you.\nCmd-click a file path in a terminal to read it in leaf beside that terminal, source code included. Folders and binary files keep Herdr's usual opener.\nIn a space on another machine, the actions and Cmd-click start the leaf installed there.\nAn agent in Herdr can also run `leaf review` or `leaf plan` itself: the review opens beside it and comes back as its next message.\nThe mod is in {}.",
-        dir.display()
+        "Leaf is in the Herdr app's command palette. Press cmd+shift+p and type Leaf.\n  Leaf: Open Document… browses for a file and reads it in a pane beside you.\n  Leaf: Open Whiteboard starts a new whiteboard in the pane's folder.\n  Leaf: Review Diff, Review Staged Changes and Review This Branch open the diff viewer.\n  Leaf: Review Changes reviews the changes and sends the verdict to an agent in this space.\n  Leaf: Pull Requests & Issues lists the pull requests and issues that concern you.\n  Leaf: Read Selection reads the text selected in a terminal, such as an agent's answer, in a floating window.\n{browser}Cmd-click a file path in a terminal to read it in leaf beside that terminal, source code included. Folders and binary files keep Herdr's usual opener.\nIn a space on another machine, the actions and Cmd-click start the leaf installed there.\nAn agent in Herdr can also run `leaf review` or `leaf plan` itself: the review opens beside it and comes back as its next message.\nThe mod is in {}.",
+        dir.display(),
+        browser = if cfg!(target_os = "macos") {
+            "  Leaf: Open Browser opens leaf's browser beside you, and Open Browser in a Window over the panes. Cmd-click a link to a server on this computer, such as http://localhost:3000, to open it in that window.\n  Leaf: Open Simulator… and Open Android Simulator show a simulator on a 3D phone beside you.\n"
+        } else {
+            ""
+        },
     ))
 }
 
@@ -234,41 +380,56 @@ pub fn uninstall() -> Result<String, String> {
 }
 
 fn uninstall_in(home: &Path) -> Result<String, String> {
-    let dir = home.join("mods").join("leaf");
-    let Ok(text) = fs::read_to_string(dir.join("mod.json")) else {
-        return Ok("Leaf isn't in the Herdr app's command palette. Nothing was changed.".into());
+    let ours = |name: &str| {
+        let dir = home.join("mods").join(name);
+        let text = fs::read_to_string(dir.join("mod.json")).ok()?;
+        Some((dir, installed_bin(&text).is_some()))
     };
-    if installed_bin(&text).is_none() {
+    let found: Vec<(PathBuf, bool, Vec<&str>)> = mods(Path::new(""))
+        .into_iter()
+        .filter_map(|(name, files)| {
+            let (dir, mine) = ours(name)?;
+            Some((dir, mine, files.into_iter().map(|(file, _)| file).collect()))
+        })
+        .collect();
+    if found.is_empty() {
+        return Ok("Leaf isn't in the Herdr app's command palette. Nothing was changed.".into());
+    }
+    if let Some((dir, ..)) = found.iter().find(|(_, mine, _)| !mine) {
         return Err(format!(
             "{} holds a mod leaf didn't write, so it was left alone.",
             dir.display()
         ));
     }
-    // mod.json goes first, so a folder left half removed isn't a mod any more.
-    // Only leaf's files go; anything else someone put there stays.
-    for name in ["mod.json", "link.js", "main.js"] {
-        match fs::remove_file(dir.join(name)) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                return Err(format!(
-                    "couldn't remove the Leaf mod from {} ({e})",
-                    dir.display()
-                ));
-            }
-            _ => {}
-        }
-    }
-    // Herdr writes type files and a jsconfig.json into every mod folder;
-    // without them the folder is empty again and goes too.
-    if let Ok(entries) = fs::read_dir(&dir) {
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            if name == "jsconfig.json" || name.ends_with(".d.ts") {
-                let _ = fs::remove_file(entry.path());
+    for (dir, _, files) in &found {
+        // mod.json goes first, so a folder left half removed isn't a mod any
+        // more. Only leaf's files go; anything else someone put there stays.
+        let mut files = files.clone();
+        files.reverse();
+        for name in files {
+            match fs::remove_file(dir.join(name)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(format!(
+                        "couldn't remove the Leaf mod from {} ({e})",
+                        dir.display()
+                    ));
+                }
+                _ => {}
             }
         }
+        // Herdr writes type files and a jsconfig.json into every mod folder;
+        // without them the folder is empty again and goes too.
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if name == "jsconfig.json" || name.ends_with(".d.ts") {
+                    let _ = fs::remove_file(entry.path());
+                }
+            }
+        }
+        let _ = fs::remove_dir(dir);
     }
-    let _ = fs::remove_dir(&dir);
     Ok("Leaf is out of the Herdr app's command palette and terminal links.".into())
 }
 
@@ -280,8 +441,7 @@ pub fn refresh() -> Result<bool, String> {
 }
 
 fn refresh_in(home: &Path, this: &Path) -> Result<bool, String> {
-    let dir = home.join("mods").join("leaf");
-    let Ok(text) = fs::read_to_string(dir.join("mod.json")) else {
+    let Ok(text) = fs::read_to_string(home.join("mods").join(LEAF_MOD).join("mod.json")) else {
         return Ok(false);
     };
     let Some(bin) = installed_bin(&text) else {
@@ -294,18 +454,32 @@ fn refresh_in(home: &Path, this: &Path) -> Result<bool, String> {
     if !same(&bin, this) {
         return Ok(false);
     }
-    let next = files(&bin);
-    let current = |name: &str| fs::read_to_string(dir.join(name)).ok();
-    if next
-        .iter()
-        .all(|(name, text)| current(name).as_deref() == Some(text.as_str()))
-    {
-        return Ok(false);
+    let mut changed = false;
+    for (name, files) in mods(&bin) {
+        let dir = home.join("mods").join(name);
+        // A folder of the same name someone else wrote stays theirs.
+        if let Ok(text) = fs::read_to_string(dir.join("mod.json"))
+            && installed_bin(&text).is_none()
+        {
+            continue;
+        }
+        let current = |file: &str| fs::read_to_string(dir.join(file)).ok();
+        if files
+            .iter()
+            .all(|(file, text)| current(file).as_deref() == Some(text.as_str()))
+        {
+            continue;
+        }
+        fs::create_dir_all(&dir)
+            .and_then(|()| {
+                files
+                    .iter()
+                    .try_for_each(|(file, text)| fs::write(dir.join(file), text))
+            })
+            .map_err(|e| format!("couldn't update {} ({e})", dir.display()))?;
+        changed = true;
     }
-    next.iter()
-        .try_for_each(|(name, text)| fs::write(dir.join(name), text))
-        .map_err(|e| format!("couldn't update {} ({e})", dir.display()))?;
-    Ok(true)
+    Ok(changed)
 }
 
 #[cfg(test)]
@@ -331,13 +505,48 @@ mod tests {
     }
 
     #[test]
-    fn every_palette_action_opens_this_leaf_beside_the_focused_pane() {
+    fn palette_actions_open_this_leaf_beside_the_focused_pane_or_in_a_window() {
         let text = mod_json(Path::new("/opt/my leaf/leaf"));
         let value: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(value["place"], "none");
         let palette = value["palette"].as_array().unwrap();
-        assert_eq!(palette.len(), ACTIONS.len());
-        for entry in palette {
+        // The browser, beside the pane or in a window, and the simulators
+        // are macOS only.
+        let browser = cfg!(target_os = "macos");
+        assert_eq!(
+            palette.len(),
+            ACTIONS.len() + 1 + usize::from(browser) * (MAC_ACTIONS.len() + 1)
+        );
+        assert_eq!(
+            palette
+                .iter()
+                .any(|e| e["title"] == "Leaf: Open Android Simulator"
+                    && e["args"]["argv"][7] == "--android"),
+            browser
+        );
+        assert_eq!(
+            palette.iter().any(|e| e["title"] == "Leaf: Open Browser"),
+            browser
+        );
+        let (window, beside): (Vec<_>, Vec<_>) =
+            palette.iter().partition(|e| e["command"] == "mod.open");
+        let opens = |title: &str| {
+            window
+                .iter()
+                .find(|e| e["title"] == title)
+                .map(|e| e["args"]["name"].clone())
+        };
+        assert_eq!(opens("Leaf: Read Selection"), Some("leaf-selection".into()));
+        assert_eq!(
+            opens("Leaf: Open Browser in a Window"),
+            browser.then(|| "leaf".into())
+        );
+        // Both launchers can be opened with mod.open.
+        assert!(value["overlay"].is_object());
+        let selection: serde_json::Value =
+            serde_json::from_str(&selection_json(Path::new("/opt/my leaf/leaf"))).unwrap();
+        assert!(selection["overlay"].is_object());
+        for entry in beside {
             assert_eq!(entry["command"], "terminal.open");
             assert_eq!(entry["args"]["place"], "right");
             assert_eq!(entry["args"]["argv"][2], LAUNCH);
@@ -434,13 +643,49 @@ mod tests {
     }
 
     #[test]
+    fn links_to_this_computers_servers_open_in_the_browser_and_others_dont() {
+        let rules = link_handlers(true);
+        assert_eq!(rules[1]["kind"], "url");
+        let local = regex::Regex::new(rules[1]["pattern"].as_str().unwrap()).unwrap();
+        for url in [
+            "http://localhost:3000",
+            "http://localhost:5173/app?x=1",
+            "https://127.0.0.1:8443/",
+            "http://0.0.0.0:8000",
+            "http://[::1]:4000/",
+            "http://my-app.localhost:1355/docs",
+            "http://localhost",
+        ] {
+            assert!(local.is_match(url), "{url}");
+        }
+        for url in [
+            "https://example.com",
+            "https://localhost.example.com/",
+            "http://localhostx:3000",
+            "ftp://localhost/",
+        ] {
+            assert!(!local.is_match(url), "{url}");
+        }
+        // Without the browser, only files.
+        assert_eq!(link_handlers(false).as_array().unwrap().len(), 1);
+        let script = link_js(Path::new("/opt/leaf"));
+        assert!(script.contains(r#"setShared("leaf.window", { url: link.url })"#));
+        let main = with_leaf(MAIN_JS, Path::new("/opt/leaf"));
+        assert!(main.contains(r#"const LEAF = "/opt/leaf";"#));
+        assert!(main.contains(r#"[LEAF, "browser"]"#));
+    }
+
+    #[test]
     fn install_writes_the_mod_and_uninstall_takes_only_leafs_files_away() {
         let home = Scratch::new("install");
         let bin = Path::new("/opt/leaf/bin/leaf");
         let said = install_in(&home.0, bin, |_| Ok(())).unwrap();
         assert!(said.contains("cmd+shift+p"));
         let dir = home.0.join("mods/leaf");
-        assert_eq!(fs::read_to_string(dir.join("main.js")).unwrap(), MAIN_JS);
+        assert_eq!(
+            fs::read_to_string(dir.join("main.js")).unwrap(),
+            with_leaf(MAIN_JS, bin)
+        );
         assert_eq!(
             fs::read_to_string(dir.join("link.js")).unwrap(),
             link_js(bin)
@@ -449,6 +694,16 @@ mod tests {
             installed_bin(&fs::read_to_string(dir.join("mod.json")).unwrap()),
             Some(bin.to_path_buf())
         );
+        let selection = home.0.join("mods/leaf-selection");
+        assert_eq!(
+            fs::read_to_string(selection.join("main.js")).unwrap(),
+            SELECTION_JS
+        );
+        assert_eq!(
+            installed_bin(&fs::read_to_string(selection.join("mod.json")).unwrap()),
+            Some(bin.to_path_buf())
+        );
+        fs::write(selection.join("jsconfig.json"), "{}").unwrap();
         // Herdr's own files in the folder.
         fs::write(dir.join("gpui-kit.d.ts"), "").unwrap();
         fs::write(dir.join("jsconfig.json"), "{}").unwrap();
@@ -458,6 +713,7 @@ mod tests {
         assert!(!dir.join("main.js").exists());
         assert!(!dir.join("link.js").exists());
         assert!(!dir.join("gpui-kit.d.ts").exists());
+        assert!(!selection.exists());
         assert_eq!(fs::read_to_string(dir.join("notes.txt")).unwrap(), "mine");
         fs::remove_file(dir.join("notes.txt")).unwrap();
         install_in(&home.0, bin, |_| Ok(())).unwrap();
@@ -472,6 +728,7 @@ mod tests {
         let failed = install_in(&home.0, Path::new("/opt/leaf"), |_| Err("bad".into()));
         assert!(failed.unwrap_err().contains("bad"));
         assert!(!home.0.join("mods/leaf").exists());
+        assert!(!home.0.join("mods/leaf-selection").exists());
     }
 
     #[test]
@@ -513,5 +770,9 @@ mod tests {
         assert_eq!(fs::read_to_string(&manifest).unwrap(), stale);
         assert_eq!(refresh_in(&home.0, &bin), Ok(true));
         assert_eq!(fs::read_to_string(&manifest).unwrap(), mod_json(&bin));
+        // A mod installed before Read Selection gets its folder.
+        fs::remove_dir_all(home.0.join("mods/leaf-selection")).unwrap();
+        assert_eq!(refresh_in(&home.0, &bin), Ok(true));
+        assert!(home.0.join("mods/leaf-selection/mod.json").exists());
     }
 }
