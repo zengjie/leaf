@@ -377,26 +377,13 @@ impl Rows {
         // the still picture is sent sharp once the moving stops.
         self.blurred = self.halve_moving && soon && rows.len() >= 4 && unseen * 2 > rows.len();
         if self.blurred {
-            // Each row at half its width and height, still one picture a
-            // row, so they're compressed on every core and repeated rows
-            // aren't sent twice. The terminal stretches each over its row.
-            let width = frame.width / 2;
-            let height = u32::from(grid.cell.1) / 2;
-            let halves: Vec<Vec<u8>> = cut
-                .iter()
-                .map(|row| {
-                    halved(&Frame {
-                        width: frame.width,
-                        height: u32::from(grid.cell.1),
-                        pixels: row.to_vec(),
-                    })
-                    .2
-                })
-                .collect();
-            let strips: Vec<&[u8]> = halves.iter().map(Vec::as_slice).collect();
-            // Named apart from the sharp rows they stand in for.
-            let keys: Vec<RowKey> = keys_of(&strips).into_iter().map(|key| key ^ HALF).collect();
-            return Some(self.rows(keys, &strips, width, height));
+            // One picture for the whole pane, not one a row: the terminal
+            // stretches each picture over its cells, and the edges of
+            // stretched rows showed as lines across the pane. Compressed
+            // on every core, it still keeps up.
+            let (width, height, half) = halved(frame);
+            self.known.clear();
+            return Encoded::bgra_parallel(width, height, &half).map(Update::Whole);
         }
         Some(self.rows(rows, &cut, frame.width, u32::from(grid.cell.1)))
     }
@@ -419,9 +406,6 @@ impl Rows {
 /// How soon a frame must follow the last for the picture to count as
 /// moving.
 const MOVING: Duration = Duration::from_millis(150);
-
-/// Marks the name of a row sent at half size.
-const HALF: RowKey = 0x9e37_79b9_7f4a_7c15;
 
 /// A frame at half its width and height, each pixel the average of four.
 fn halved(frame: &Frame) -> (u32, u32, Vec<u8>) {
@@ -768,6 +752,9 @@ struct App {
     drawn: u64,
     /// Rows uploaded since the last logged update, for the log.
     uploaded: u64,
+    /// When a key or a click went to the helper, until the next update is
+    /// drawn: the log says how long the pane took to answer.
+    input_at: Option<std::time::Instant>,
 }
 
 impl App {
@@ -850,6 +837,7 @@ impl App {
         if !matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) {
             return;
         }
+        self.input_at.get_or_insert_with(std::time::Instant::now);
         // `cmd` belongs to the page. Key bindings can't name it, so a plain
         // `z` binding would otherwise take `cmd+z` too.
         if key.modifiers.contains(KeyModifiers::SUPER) {
@@ -906,6 +894,9 @@ impl App {
     }
 
     fn mouse(&mut self, event: MouseEvent) {
+        if matches!(event.kind, MouseEventKind::Down(_)) {
+            self.input_at.get_or_insert_with(std::time::Instant::now);
+        }
         let (x, y) = self.pixel(&event);
         let held = mods(event.modifiers);
         let step = 3 * i32::from(self.cell.1 * self.up) / self.reduce as i32;
@@ -1315,6 +1306,7 @@ pub fn show(pane: Pane, log: &BrowserLog) -> Result<(), ViewFailed> {
         log: log.clone(),
         drawn: 0,
         uploaded: 0,
+        input_at: None,
     };
     let setup = execute!(
         io::stdout(),
@@ -1416,6 +1408,13 @@ fn event_loop(
             let drawn = app.flush_pixels();
             let ended = execute!(io::stdout(), EndSynchronizedUpdate);
             drawn.and(ended)?;
+            if let Some(input) = app.input_at.take() {
+                app.log.line(&format!(
+                    "drew update {} {} ms after input",
+                    app.drawn,
+                    input.elapsed().as_millis()
+                ));
+            }
             if browserlog::worth_logging(app.drawn) {
                 app.log.line(&format!(
                     "drew update {}: {} new rows, written in {} ms",
@@ -1629,12 +1628,13 @@ mod tests {
             cut.update_at(grid, &filled(grid, 2), at(500)),
             Some(Update::Rows { .. })
         ));
-        // Frame after frame with every row new: each row at half size.
-        let (rows, pictures) = rows_of(cut.update_at(grid, &filled(grid, 3), at(520)).unwrap());
+        // Frame after frame with every row new: the pane as one picture
+        // at half size.
+        let Some(Update::Whole(picture)) = cut.update_at(grid, &filled(grid, 3), at(520)) else {
+            panic!("expected one half-size picture");
+        };
         assert!(cut.blurred);
-        assert_eq!(rows.len(), 6);
-        let picture = pictures.values().next().unwrap();
-        assert_eq!(picture.size(), (4, 2));
+        assert_eq!(picture.size(), (4, 12));
         // A small change soon after goes out sharp: every row once more,
         // since the terminal holds only their half-size stand-ins.
         let mut small = filled(grid, 3);

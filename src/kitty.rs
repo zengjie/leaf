@@ -95,6 +95,86 @@ impl Encoded {
             .collect();
         Encoded::new(width, height, 24, &rgb)
     }
+
+    /// As `bgra`, with the compressing spread over every core: the rows
+    /// are cut into pieces, each compressed alone and ended on a byte
+    /// boundary, and the pieces joined into one zlib stream, as pigz does.
+    /// For a large picture that changes every frame, such as a phone
+    /// turning; the terminal reads it as any other.
+    pub fn bgra_parallel(width: u32, height: u32, bgra: &[u8]) -> Option<Encoded> {
+        if bgra.len() != width as usize * height as usize * 4 || height == 0 {
+            return None;
+        }
+        let rgb: Vec<u8> = bgra
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|&[b, g, r, _]| [r, g, b])
+            .collect();
+        let workers = std::thread::available_parallelism()
+            .map_or(4, |n| n.get())
+            .min(height as usize);
+        let row = width as usize * 3;
+        let per = (height as usize).div_ceil(workers) * row;
+        let pieces: Vec<&[u8]> = rgb.chunks(per).collect();
+        let last = pieces.len() - 1;
+        let compressed: Option<Vec<Vec<u8>>> = std::thread::scope(|scope| {
+            let jobs: Vec<_> = pieces
+                .iter()
+                .enumerate()
+                .map(|(n, piece)| {
+                    scope.spawn(move || -> Option<Vec<u8>> {
+                        let mut deflate = flate2::write::DeflateEncoder::new(
+                            Vec::new(),
+                            flate2::Compression::fast(),
+                        );
+                        deflate.write_all(piece).ok()?;
+                        if n == last {
+                            deflate.finish().ok()
+                        } else {
+                            // A sync flush: the piece ends on a byte
+                            // boundary, not as the stream's last block.
+                            deflate.flush().ok()?;
+                            Some(std::mem::take(deflate.get_mut()))
+                        }
+                    })
+                })
+                .collect();
+            jobs.into_iter()
+                .map(|job| job.join().ok().flatten())
+                .collect()
+        });
+        // zlib: a header for deflate with the fastest level, the pieces,
+        // then the Adler-32 of everything.
+        let mut stream = vec![0x78, 0x01];
+        for piece in compressed? {
+            stream.extend_from_slice(&piece);
+        }
+        stream.extend_from_slice(&adler32(&rgb).to_be_bytes());
+        Some(Encoded {
+            width,
+            height,
+            format: 24,
+            base64: base64::engine::general_purpose::STANDARD.encode(stream),
+        })
+    }
+}
+
+/// The Adler-32 checksum zlib ends a stream with.
+fn adler32(data: &[u8]) -> u32 {
+    const MOD: u32 = 65_521;
+    // The largest run that can't overflow before the sums are reduced.
+    const RUN: usize = 5552;
+    let (mut a, mut b) = (1u32, 0u32);
+    for run in data.chunks(RUN) {
+        for &byte in run {
+            a += u32::from(byte);
+            b += a;
+        }
+        a %= MOD;
+        b %= MOD;
+    }
+    (b << 16) | a
 }
 
 impl Kitty {
@@ -259,6 +339,36 @@ mod tests {
         let mut out = Vec::new();
         kitty.flush(&mut out, wanted).unwrap();
         String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn a_picture_compressed_in_pieces_is_one_zlib_stream_of_its_pixels() {
+        use std::io::Read;
+        let (width, height) = (37, 53);
+        let bgra: Vec<u8> = (0..width * height * 4)
+            .map(|n| (n * 7 % 251) as u8)
+            .collect();
+        let encoded = Encoded::bgra_parallel(width, height, &bgra).unwrap();
+        assert_eq!(
+            encoded,
+            Encoded::bgra(width, height, &bgra)
+                .map(|plain| Encoded {
+                    base64: encoded.base64.clone(),
+                    ..plain
+                })
+                .unwrap()
+        );
+        let stream = base64::engine::general_purpose::STANDARD
+            .decode(&encoded.base64)
+            .unwrap();
+        // The decoder checks the Adler-32 at the end too.
+        let mut rgb = Vec::new();
+        flate2::read::ZlibDecoder::new(stream.as_slice())
+            .read_to_end(&mut rgb)
+            .unwrap();
+        let expected: Vec<u8> = bgra.chunks(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
+        assert_eq!(rgb, expected);
+        assert_eq!(adler32(b"Wikipedia"), 0x11E6_0398);
     }
 
     #[test]
