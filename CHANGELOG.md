@@ -17,6 +17,13 @@
 - In the Herdr app, math, pictures and board previews are drawn sharp with Kitty graphics instead of blurry half blocks. Herdr answers leaf's Kitty question after its other replies, and only once its window shows the new pane, so leaf asks again for up to a second until that answer comes.
 - The install script takes `LEAF_REPO` to install another repository's releases, and adds the Leaf mod when the Herdr app is set up. A release built in a fork upgrades from that fork with `leaf upgrade`.
 - A level-one heading in Chinese, or with any character the large heading letters lack, shows as bold text instead of a blank line.
+- `leaf browser` is sharp in the Herdr app and other terminals that measure cells in points on a Retina screen. It drew the page at half the pixels, blurred, with faint lines between rows.
+- In the Herdr app on macOS, **Leaf: Open Browser** opens `leaf browser` beside you and **Leaf: Open Browser in a Window** in a window floating over the panes. Cmd-click a link to a server on this computer, such as `http://localhost:3000`, to open it in that window.
+- **Leaf: Read Selection** in the Herdr app reads the text selected in a terminal, such as an agent's Markdown answer, formatted in a floating window.
+- Text wraps between Chinese, Japanese and Korean characters in plans, reviews and comments, and English words inside them stay whole. Closing punctuation such as `，` stays at the end of a line, and opening marks such as `（` move to the next.
+- `leaf sim open` works outside Rex, in any terminal that shows Kitty graphics, such as the Herdr app, Ghostty or kitty: the 3D phone, its bar and the Ask card are drawn in the pane, and clicks, drags and keys reach the device. Without an ID it opens the only simulator installed or asks which one, and `--android` opens the first Android phone. The Herdr app's palette has **Leaf: Open Simulator…** and **Leaf: Open Android Simulator**.
+- `leaf browser` stays sharp with an ordinary external display to the left of a Retina screen. Its off-screen window sat on the external display, so pages were drawn at half the pixels and blurred.
+- `leaf browser` and the simulator in a terminal keep up with motion: while most of the pane changes frame after frame, such as a phone turning or a page scrolling fast, rows are sent at half size, and the still picture goes out sharp once the motion stops. In the Herdr app a whole-pane animation went from about 7 to about 50 updates a second.
 
 <!-- TODO(license): Add attribution for the Galaxy S26 Ultra model. -->
 
