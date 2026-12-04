@@ -12,6 +12,11 @@
 - Right-clicking a page in `leaf browser` opens a working menu inside the terminal pane, without a second macOS menu blocking clicks (#127).
 - Editing and saving a CSV or TSV file keeps empty columns at the right edge (#125).
 - Open Android phone emulators on a 3D Galaxy S26 Ultra in a Rex pane. `leaf sim install` offers iPhone and Android model downloads, and the same accessibility commands drive both platforms. Android panes stream live frames over the emulator’s local gRPC service, and closing the pane stops the emulator. **Leaf: Open Android Simulator** in Rex opens it without a picker (#126).
+- `leaf herdr install` adds Leaf to the Herdr app's command palette: open a document, the whiteboard, review diffs, review changes and browse pull requests in a pane beside you. Cmd-clicking a file path in a Herdr terminal opens it in leaf beside that terminal, source code included. Folders and binary files keep Herdr's usual opener. In a space on another machine, both start the leaf installed there. `leaf herdr uninstall` takes both out.
+- An agent running in the Herdr app, such as Codex, can run `leaf review` or `leaf plan`. The review opens in a pane to its right, and `S` sends it back to that agent's terminal, even when you're typing in another pane. The older herdr, tmux and Rex work as before.
+- In the Herdr app, math, pictures and board previews are drawn sharp with Kitty graphics instead of blurry half blocks. Herdr answers leaf's Kitty question after its other replies, and only once its window shows the new pane, so leaf asks again for up to a second until that answer comes.
+- The install script takes `LEAF_REPO` to install another repository's releases, and adds the Leaf mod when the Herdr app is set up. A release built in a fork upgrades from that fork with `leaf upgrade`.
+- A level-one heading in Chinese, or with any character the large heading letters lack, shows as bold text instead of a blank line.
 
 <!-- TODO(license): Add attribution for the Galaxy S26 Ultra model. -->
 
@@ -26,11 +31,6 @@
 - Play music from the web with `leaf play`: a YouTube, YouTube Music, SoundCloud or Bandcamp link, a Spotify song link, or words such as `leaf play daft punk one more time` for the best match on YouTube Music. Sound starts as soon as yt-dlp finds the track, which is saved in the cache meanwhile. Then the waveform and captions show, seeks are instant, and the same link or search plays again without going online. A Spotify link plays the same song from YouTube Music, because Spotify's audio only plays in its own apps. It needs `yt-dlp` and `ffmpeg`.
 - `s` in the player keeps a track from the web in the library, or not. The footer shows `kept` or `not kept`, and tracks start kept. A track that isn't kept downloads to a temporary folder and is deleted when the player closes or switches tracks. Rebind it as `keep` under `[keys.audio]`.
 - `t` in the player opens the library: every track `leaf play` saved, newest first, in a sidebar. `j/k` move, and `enter` or a click switches to the track at once. Rebind its keys under `[keys.audio_library]`.
-- `leaf herdr install` adds Leaf to the Herdr app's command palette: open a document, the whiteboard, review diffs, review changes and browse pull requests in a pane beside you. Cmd-clicking a file path in a Herdr terminal opens it in leaf beside that terminal, source code included. Folders and binary files keep Herdr's usual opener. In a space on another machine, both start the leaf installed there. `leaf herdr uninstall` takes both out.
-- An agent running in the Herdr app, such as Codex, can run `leaf review` or `leaf plan`. The review opens in a pane to its right, and `S` sends it back to that agent's terminal, even when you're typing in another pane. The older herdr, tmux and Rex work as before.
-- In the Herdr app, math, pictures and board previews are drawn sharp with Kitty graphics instead of blurry half blocks. Herdr answers leaf's Kitty question after its other replies, and only once its window shows the new pane, so leaf asks again for up to a second until that answer comes.
-- The install script takes `LEAF_REPO` to install another repository's releases, and adds the Leaf mod when the Herdr app is set up. A release built in a fork upgrades from that fork with `leaf upgrade`.
-- A level-one heading in Chinese, or with any character the large heading letters lack, shows as bold text instead of a blank line.
 
 ## 0.20.1
 
