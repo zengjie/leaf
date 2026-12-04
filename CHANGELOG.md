@@ -4,6 +4,10 @@
 
 - The leaf website has searchable guides for reading documents and reviewing coding-agent plans in the terminal. The homepage serves HTML to search crawlers and still works with the existing `curl` install command (#134).
 - The Nix package on Apple silicon includes `leaf browser`, the simulator pane, the 3D model viewer and audio captions. The iPhone Duo's hinge still needs a build with Xcode (#133).
+- The simulator and `leaf browser` in a terminal no longer show lines across the pane while the picture moves: moving frames go out as one half-size picture, compressed on every core.
+- Clicks on the simulator in the Herdr app land where they're made. When Herdr reported its cells in points, every click landed twice as far from the corner, past the phone and its buttons.
+- A question about the simulator's screen goes to the agent in the same Herdr tab, and every agent the Herdr app knows counts, Antigravity and Kimi included. It went to the first Claude Code or Codex in the space.
+- A row of the pane that the terminal lost, such as the simulator's bar, comes back a second after the pane goes still, and the simulator's off-screen window is put back if macOS moves it.
 
 ## 0.20.3
 
@@ -12,6 +16,11 @@
 - Right-clicking a page in `leaf browser` opens a working menu inside the terminal pane, without a second macOS menu blocking clicks (#127).
 - Editing and saving a CSV or TSV file keeps empty columns at the right edge (#125).
 - Open Android phone emulators on a 3D Galaxy S26 Ultra in a Rex pane. `leaf sim install` offers iPhone and Android model downloads, and the same accessibility commands drive both platforms. Android panes stream live frames over the emulator’s local gRPC service, and closing the pane stops the emulator. **Leaf: Open Android Simulator** in Rex opens it without a picker (#126).
+
+<!-- TODO(license): Add attribution for the Galaxy S26 Ultra model. -->
+
+## 0.20.2-fork.1
+
 - `leaf herdr install` adds Leaf to the Herdr app's command palette: open a document, the whiteboard, review diffs, review changes and browse pull requests in a pane beside you. Cmd-clicking a file path in a Herdr terminal opens it in leaf beside that terminal, source code included. Folders and binary files keep Herdr's usual opener. In a space on another machine, both start the leaf installed there. `leaf herdr uninstall` takes both out.
 - An agent running in the Herdr app, such as Codex, can run `leaf review` or `leaf plan`. The review opens in a pane to its right, and `S` sends it back to that agent's terminal, even when you're typing in another pane. The older herdr, tmux and Rex work as before.
 - In the Herdr app, math, pictures and board previews are drawn sharp with Kitty graphics instead of blurry half blocks. Herdr answers leaf's Kitty question after its other replies, and only once its window shows the new pane, so leaf asks again for up to a second until that answer comes.
@@ -26,8 +35,6 @@
 - `leaf browser` and the simulator in a terminal keep up with motion: while most of the pane changes frame after frame, such as a phone turning or a page scrolling fast, rows are sent at half size, and the still picture goes out sharp once the motion stops. In the Herdr app a whole-pane animation went from about 7 to about 50 updates a second.
 - 3D models open in the Herdr app too, which answers the Kitty graphics question late.
 - The `zengjie/leaf` fork numbers its releases `<upstream version>-fork.<N>`, starting at 0.20.2-fork.1, so they no longer collide with upstream's. `leaf upgrade` orders them by `N`. A fork copy installed before 0.20.2-fork.1 can't read the new numbers: run the install line once more.
-
-<!-- TODO(license): Add attribution for the Galaxy S26 Ultra model. -->
 
 ## 0.20.2
 
