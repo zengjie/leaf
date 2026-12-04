@@ -4262,22 +4262,7 @@ fn clip(text: &str, width: usize) -> String {
 }
 
 fn wrap_text(text: &str, width: usize) -> Vec<String> {
-    let width = width.max(8);
-    let mut lines = Vec::new();
-    for paragraph in text.split('\n') {
-        let mut line = String::new();
-        for word in paragraph.split_whitespace() {
-            if !line.is_empty() && cells(&line) + 1 + cells(word) > width {
-                lines.push(std::mem::take(&mut line));
-            }
-            if !line.is_empty() {
-                line.push(' ');
-            }
-            line.push_str(word);
-        }
-        lines.push(line);
-    }
-    lines
+    crate::linebreak::wrap(text, width.max(8))
 }
 
 /// The keys as `[keys.diff]` binds them, so a rebound key shows here too.

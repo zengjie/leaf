@@ -1802,8 +1802,10 @@ fn line_width(cells: &[Cell<'_>]) -> u16 {
         .unwrap_or(0)
 }
 
-/// Breaks cells into lines at most `width` wide: at spaces for `Word`
-/// (breaking a word only when it alone is too wide), anywhere for `Char`.
+/// Breaks cells into lines at most `width` wide: at spaces and where
+/// `linebreak` allows, around Chinese, Japanese and Korean characters, for
+/// `Word` (breaking a word only when it alone is too wide), anywhere for
+/// `Char`.
 /// Newlines always break. Spaces at a break are dropped.
 ///
 /// Each line is a run of consecutive cells (a break only ever drops the
@@ -1838,7 +1840,10 @@ fn wrap_cells<'a, 'b>(cells: &'b [Cell<'a>], width: u16, wrap: Wrap) -> Vec<&'b 
                         i += 1;
                     }
                     let word_start = i;
-                    while i < hard.len() && !hard[i].is(' ') {
+                    while i < hard.len()
+                        && !hard[i].is(' ')
+                        && !(i > word_start && breaks_between_cells(&hard[i - 1], &hard[i]))
+                    {
                         i += 1;
                     }
                     let (space, word) = (&hard[space_start..word_start], &hard[word_start..i]);
@@ -1881,6 +1886,14 @@ fn wrap_cells<'a, 'b>(cells: &'b [Cell<'a>], width: u16, wrap: Wrap) -> Vec<&'b 
         lines.push(&hard[start..end]);
     }
     lines
+}
+
+/// Whether a line may break between two touching text cells.
+fn breaks_between_cells(before: &Cell<'_>, after: &Cell<'_>) -> bool {
+    match (before, after) {
+        (Cell::Text(a, ..), Cell::Text(b, ..)) => crate::linebreak::breaks_between(*a, *b),
+        _ => false,
+    }
 }
 
 /// Groups a line's cells into same-styled segments starting at column `x`.
@@ -2636,6 +2649,27 @@ mod tests {
         // Wide characters take two columns.
         assert_eq!(wrapped("漢字 漢字", 5, Wrap::Word), vec!["漢字", "漢字"]);
         assert_eq!(wrapped("漢字漢", 5, Wrap::Word), vec!["漢字", "漢"]);
+    }
+
+    #[test]
+    fn word_wrap_breaks_between_chinese_characters_and_keeps_english_words_whole() {
+        // Chinese fills the line instead of moving down whole.
+        assert_eq!(
+            wrapped("一个 我们用Rust写代码", 8, Wrap::Word),
+            vec!["一个 我", "们用Rust", "写代码"]
+        );
+        // An English word inside Chinese moves down whole, not cut.
+        assert_eq!(
+            wrapped("中文中文中文English", 15, Wrap::Word),
+            vec!["中文中文中文", "English"]
+        );
+        // A closing mark stays with the character before it, and an opening
+        // mark goes down with the character after it.
+        assert_eq!(
+            wrapped("你好，世界", 4, Wrap::Word),
+            vec!["你", "好，", "世界"]
+        );
+        assert_eq!(wrapped("中文（注）", 6, Wrap::Word), vec!["中文", "（注）"]);
     }
 
     #[test]

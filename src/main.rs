@@ -47,6 +47,7 @@ mod html;
 mod hue;
 mod keymap;
 mod kitty;
+mod linebreak;
 mod linediff;
 mod look;
 mod margin;

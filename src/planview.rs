@@ -2124,33 +2124,7 @@ fn clip(text: &str, width: usize) -> String {
 /// `text` broken between words into lines no wider than `width`; a word
 /// longer than that is broken where it must be.
 fn word_wrapped(text: &str, width: usize) -> Vec<String> {
-    let mut out = Vec::new();
-    for line in text.split('\n') {
-        let mut current = String::new();
-        let mut used = 0;
-        for word in line.split_whitespace() {
-            let w = unicode_width::UnicodeWidthStr::width(word);
-            if used > 0 && used + 1 + w > width {
-                out.push(std::mem::take(&mut current));
-                used = 0;
-            }
-            if used > 0 {
-                current.push(' ');
-                used += 1;
-            }
-            for piece in wrapped(word, width) {
-                if used > 0 && used + unicode_width::UnicodeWidthStr::width(piece.as_str()) > width
-                {
-                    out.push(std::mem::take(&mut current));
-                    used = 0;
-                }
-                used += unicode_width::UnicodeWidthStr::width(piece.as_str());
-                current.push_str(&piece);
-            }
-        }
-        out.push(current);
-    }
-    out
+    crate::linebreak::wrap(text, width)
 }
 
 fn wrapped(text: &str, width: usize) -> Vec<String> {
