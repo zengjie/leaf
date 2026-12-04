@@ -11,6 +11,10 @@
 //
 // Environment: REX_SESSION, REX_BLOCK (set by Rex in the pane), LEAF_REX (the
 // rex program).
+//
+// A controller made without a block is in a terminal instead: leaf draws the
+// window's pixels in a terminal pane (src/simsurface.swift), so there's no
+// Rex to follow, take keys for, or hand focus to, and closing tells leaf.
 
 import AppKit
 
@@ -375,6 +379,10 @@ class PaneController: NSObject {
     var coveredByRex = false
     /// The last mouse or key event delivered to this window.
     var lastInputAt = Date.distantPast
+    /// True in a terminal pane rather than over a Rex block.
+    var inTerminal: Bool { block.isEmpty }
+    /// In a terminal: tells leaf the pane closed, then quits.
+    var closeInTerminal: (() -> Never)?
 
     init(session: String, block: String) {
         self.session = session
@@ -404,6 +412,10 @@ class PaneController: NSObject {
     }
 
     @objc func closePane() {
+        if inTerminal, let close = closeInTerminal {
+            willShutDown()
+            close()
+        }
         let session = session, block = block
         window.orderOut(nil)
         // Rex is waited for off the main thread, so AppKit keeps drawing and
@@ -417,6 +429,22 @@ class PaneController: NSObject {
     // MARK: Following the pane
 
     func start() {
+        if inTerminal {
+            // Light or dark as leaf found the terminal.
+            switch ProcessInfo.processInfo.environment["LEAF_PANE_DARK"] {
+            case "1": NSApp.appearance = NSAppearance(named: .darkAqua)
+            case "0": NSApp.appearance = NSAppearance(named: .aqua)
+            default: break
+            }
+            applyAppearance()
+            // leaf shows the window for as long as the helper runs.
+            shown = true
+            Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+                guard let self else { return }
+                if getppid() != self.parent { self.shutDown() }
+            }
+            return
+        }
         Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in self?.follow() }
             .tolerance = 0.002
         Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
@@ -657,6 +685,12 @@ class PaneController: NSObject {
     }
 
     func takeFocus() {
+        if inTerminal {
+            // The terminal keeps the Mac's focus; keys arrive from leaf.
+            window.makeKey()
+            if window.firstResponder == nil || window.firstResponder === window { window.makeFirstResponder(focusTarget) }
+            return
+        }
         guard displaysSession else { return }
         guard shown else { focusWhenShown = true; return }
         NSApp.activate(ignoringOtherApps: true)
@@ -671,7 +705,7 @@ class PaneController: NSObject {
 
     /// Clicking into this window makes its block Rex's focused one.
     func windowBecameKey() {
-        guard placement?.focused == false, displaysSession else { return }
+        guard !inTerminal, placement?.focused == false, displaysSession else { return }
         let session = session, block = block
         Rex.background { _ = Rex.call("session.focus_block", ["session_id": session, "block_id": block]) }
     }
@@ -719,7 +753,7 @@ class PaneController: NSObject {
 
     /// Handles a key that Rex binds; false lets the page and menus have it.
     func handleRexKey(_ event: NSEvent) -> Bool {
-        guard let chord = Chord(event) else { return false }
+        guard !inTerminal, let chord = Chord(event) else { return false }
         // No Rex app was connected when the bindings loaded, so nothing could
         // perform them, or the keymap couldn't be read: look again, at most
         // every few seconds (each look runs rex twice). Bindings an earlier

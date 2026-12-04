@@ -27,6 +27,7 @@ const HELPERS: [Helper; 4] = [
         name: "leaf-webkit-host",
         sources: &[
             "src/browser.swift",
+            "src/offscreen.swift",
             "src/browser/surface.swift",
             "src/browser/main.swift",
         ],
@@ -37,7 +38,9 @@ const HELPERS: [Helper; 4] = [
         name: "leaf-sim-host",
         sources: &[
             "src/pane.swift",
+            "src/offscreen.swift",
             "src/simulator.swift",
+            "src/simsurface.swift",
             "src/simagent.swift",
         ],
         library: true,

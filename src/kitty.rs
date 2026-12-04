@@ -70,6 +70,12 @@ impl Encoded {
         })
     }
 
+    /// Its width and height in pixels.
+    #[cfg(test)]
+    pub fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
     pub fn rgba(pixels: &RgbaImage) -> Option<Encoded> {
         let (width, height) = pixels.dimensions();
         Encoded::new(width, height, 32, pixels.as_raw())
