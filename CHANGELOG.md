@@ -25,6 +25,7 @@
 - `leaf browser` stays sharp with an ordinary external display to the left of a Retina screen. Its off-screen window sat on the external display, so pages were drawn at half the pixels and blurred.
 - `leaf browser` and the simulator in a terminal keep up with motion: while most of the pane changes frame after frame, such as a phone turning or a page scrolling fast, rows are sent at half size, and the still picture goes out sharp once the motion stops. In the Herdr app a whole-pane animation went from about 7 to about 50 updates a second.
 - 3D models open in the Herdr app too, which answers the Kitty graphics question late.
+- The `zengjie/leaf` fork numbers its releases `<upstream version>-fork.<N>`, starting at 0.20.2-fork.1, so they no longer collide with upstream's. `leaf upgrade` orders them by `N`. A fork copy installed before 0.20.2-fork.1 can't read the new numbers: run the install line once more.
 
 <!-- TODO(license): Add attribution for the Galaxy S26 Ultra model. -->
 
