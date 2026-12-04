@@ -243,16 +243,32 @@ impl Host {
         match self {
             Host::Rex => None,
             // Only agents in this terminal's own Herdr space: the person's
-            // other spaces hold unrelated work.
+            // other spaces hold unrelated work. One in this tab first, as
+            // the agent beside the pane is the one that opened it; a space
+            // often holds several tabs, each with its own agent.
             Host::HerdrApp => {
                 let own = own?;
                 let me = output("hc", &["get", &own, "--json"], None).ok()?;
                 let space = hc_space(&me)?;
+                let tab = hc_label(&me, "herdr.tab");
                 let label = format!("herdr.space={space}");
                 let listed = output("hc", &["ls", "--json", "--label", &label], None).ok()?;
-                hc_agents(&listed)
+                let others: Vec<(String, String)> = hc_agents(&listed)
                     .into_iter()
-                    .find(|(terminal, _)| *terminal != own)
+                    .filter(|(terminal, _)| *terminal != own)
+                    .collect();
+                let same_tab = |terminal: &str| {
+                    tab.is_some()
+                        && output("hc", &["get", terminal, "--json"], None)
+                            .ok()
+                            .and_then(|printed| hc_label(&printed, "herdr.tab"))
+                            == tab
+                };
+                others
+                    .iter()
+                    .find(|(terminal, _)| same_tab(terminal))
+                    .or_else(|| others.first())
+                    .cloned()
             }
             Host::Herdr => {
                 let listed = output("herdr", &["pane", "list"], None).ok()?;
@@ -402,11 +418,17 @@ fn hc_live(printed: &str) -> Option<bool> {
 
 /// The Herdr space a terminal belongs to, from `hc get --json`.
 fn hc_space(printed: &str) -> Option<String> {
+    hc_label(printed, "herdr.space")
+}
+
+/// A label of the terminal `hc get --json` printed, when set.
+fn hc_label(printed: &str, name: &str) -> Option<String> {
     let value: serde_json::Value = serde_json::from_str(printed).ok()?;
     value
-        .pointer("/labels/herdr.space")?
+        .get("labels")?
+        .get(name)?
         .as_str()
-        .filter(|space| !space.is_empty())
+        .filter(|label| !label.is_empty())
         .map(str::to_owned)
 }
 
@@ -671,6 +693,17 @@ mod tests {
             Some("sp45".into())
         );
         assert_eq!(hc_space(r#"{"labels": {}}"#), None);
+        assert_eq!(
+            hc_label(
+                r#"{"labels": {"herdr.space": "sp45", "herdr.tab": "tb7"}}"#,
+                "herdr.tab"
+            ),
+            Some("tb7".into())
+        );
+        assert_eq!(
+            hc_label(r#"{"labels": {"herdr.tab": ""}}"#, "herdr.tab"),
+            None
+        );
         let listed = r#"{"hidden_finished": 0, "terminals": [
             {"address": "t1", "agent": "zsh", "state": "live"},
             {"address": "t2", "agent": "codex", "state": "live"},
