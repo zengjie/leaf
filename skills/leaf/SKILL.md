@@ -36,7 +36,7 @@ After opening a screen, end your turn or carry on with other work. Don't sleep, 
 | Read a saved web page | `leaf open page.html` (no JavaScript runs; pages built by scripts show an error) |
 | Read an online article, paper or Markdown link | `leaf open https://…`. Readability text. PDF links open as PDFs, arXiv `/abs/` opens the full paper, GitHub `blob/…/*.md` opens the raw file |
 | Use a real, interactive web page: a dev server, a web app, a site that needs sign-in or JavaScript | `leaf browser [url]` (Rex on macOS only, see below) |
-| See or drive an iOS or Android app in a simulator | `leaf sim open <id>` (Rex on macOS), then `leaf sim snapshot` and `leaf sim tap @e3` (see below and the `leaf-sim` skill) |
+| See or drive an iOS or Android app in a simulator | `leaf sim open <id>` (Rex or Herdr on macOS), then `leaf sim snapshot` and `leaf sim tap @e3` (see below and the `leaf-sim` skill) |
 | Flip through pictures | `leaf open shot.png` (`←/→` move through the folder) |
 | Inspect a 3D model | `leaf open model.glb` (Linux or macOS in a Kitty graphics terminal outside tmux, or in Rex on macOS). Drag to orbit, shift-drag to pan, scroll to zoom, `0` to fit, `w` for wireframe, `esc` to close. Use `leaf open --model FILE` for ambiguous extensions such as `.x`. |
 | Pick from recent documents | `leaf` or `leaf open` with no file |
@@ -79,7 +79,7 @@ Keys to tell the person: Safari's `cmd` shortcuts work where the terminal passes
 
 **Install it first.** The `sim` command is available on macOS. `leaf sim install` asks for iPhone or Android, lists that platform’s models, downloads them, checks each one's checksum, sets `[simulator] enabled = true` in leaf's config (`$XDG_CONFIG_HOME/leaf/config.toml`, else `~/.config/leaf/config.toml`) and has Rex reload, so **Leaf: Open Simulator…** appears in the palette (before that the palette offers **Leaf: Install Simulator…**). It asks on a terminal; from a tool with no terminal it refuses unless given `--yes`, so ask the person before you run `leaf sim install --yes`. Running it again only fetches what's missing. Use `--platform ios` or `--platform android` to choose in advance. `--yes` alone uses iOS.
 
-`leaf sim open <udid>` boots an installed iPhone Duo, iPhone 18 Pro Max or iPhone 17 Pro Max and shows its live screen on that phone's 3D model in the current Rex pane until it closes. `leaf sim list` shows those iPhones and available Android phone emulators. Use `--json` for tools. Open one beside you:
+`leaf sim open <udid>` boots an installed iPhone Duo, iPhone 18 Pro Max or iPhone 17 Pro Max and shows its live screen on that phone's 3D model in the current pane until it closes: in Rex, or in any terminal with Kitty graphics, such as the Herdr app. Without an id it opens the only one installed or asks. `leaf sim list` shows those iPhones and available Android phone emulators. Use `--json` for tools. Open one beside you:
 
 ```bash
 rex split -s "$REX_SESSION" -b "$REX_BLOCK" --split=right --focus=false -- leaf sim open <udid>
