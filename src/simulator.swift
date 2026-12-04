@@ -1398,6 +1398,8 @@ final class Simulator: PaneController, SCNSceneRendererDelegate, NSTextFieldDele
     var askedFrom: Int?
     /// Whether the open card's question is on its way.
     var asking: Bool { unanswered > 0 && askedFrom == askOpening }
+    /// Where messages for leaf go in a terminal pane (see SimSurface).
+    var terminalOutput: LeafOutput?
     var agentName: String = {
         let name = ProcessInfo.processInfo.environment["LEAF_AGENT"] ?? ""
         return name.isEmpty ? "your agent" : name
@@ -1801,7 +1803,9 @@ final class Simulator: PaneController, SCNSceneRendererDelegate, NSTextFieldDele
             return
         }
         orbit.velocity = .zero
-        guard !orbit.front, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+        // In a terminal the phone holds still when left alone: each frame
+        // that moves is sent to the terminal whole.
+        guard !orbit.front, !inTerminal, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
               Date().timeIntervalSince(orbit.lastTouched) > 2.5 else { return }
         let time = CACurrentMediaTime()
         phone?.pivot.simdEulerAngles = SIMD3(Float(orbit.pitch + 0.03 * sin(time * 0.5)),
@@ -2018,7 +2022,7 @@ final class Simulator: PaneController, SCNSceneRendererDelegate, NSTextFieldDele
         }
     }
 
-    private func androidAction(_ request: [String: Any]) {
+    func androidAction(_ request: [String: Any]) {
         guard let android, androidReady else { return }
         android.input.async { [weak self] in
             let reply = android.drive(request)
@@ -2049,6 +2053,12 @@ final class Simulator: PaneController, SCNSceneRendererDelegate, NSTextFieldDele
             return
         }
         guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else { return }
+        if android != nil { androidAction(["type": ["text": text]]) }
+        else { hidAsync { $0.type(text) } }
+    }
+
+    /// Types text on the device, as a paste does.
+    func typeText(_ text: String) {
         if android != nil { androidAction(["type": ["text": text]]) }
         else { hidAsync { $0.type(text) } }
     }
@@ -2679,6 +2689,8 @@ final class Simulator: PaneController, SCNSceneRendererDelegate, NSTextFieldDele
     }
 
     func tellLeaf(_ request: [String: Any]) -> Bool {
+        // In a terminal, stdout carries frames too, so messages are framed.
+        if let output = terminalOutput { return output.tell(request) }
         guard let data = try? JSONSerialization.data(withJSONObject: request) else { return false }
         do {
             try FileHandle.standardOutput.write(contentsOf: data + Data("\n".utf8))
@@ -2727,6 +2739,8 @@ final class Simulator: PaneController, SCNSceneRendererDelegate, NSTextFieldDele
     }
 
     func listenToLeaf() {
+        // In a terminal, SimSurface reads stdin and passes replies on.
+        if inTerminal { return }
         var pending = Data()
         FileHandle.standardInput.readabilityHandler = { [weak self] handle in
             let chunk = handle.availableData
@@ -2787,7 +2801,7 @@ final class Simulator: PaneController, SCNSceneRendererDelegate, NSTextFieldDele
         super.refresh()
     }
 
-    private func checkForShutdown() {
+    func checkForShutdown() {
         guard display != nil, let device, let state = CoreSim.object(device, "stateString") as? String,
               state == "Shutdown" || state == "Shutting Down" else { return }
         didShutDown = true
@@ -3127,9 +3141,12 @@ final class ControlServer {
 
 final class SimulatorDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let simulator: Simulator
+    /// Set in a terminal pane: it places the window and talks to leaf.
+    let surface: SimSurface?
 
-    init(simulator: Simulator) {
+    init(simulator: Simulator, surface: SimSurface?) {
         self.simulator = simulator
+        self.surface = surface
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -3141,6 +3158,7 @@ final class SimulatorDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             return self.simulator.handleRexKey(event) ? nil : event
         }
         simulator.start()
+        surface?.start()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self.simulator.takeFocus() }
     }
 
@@ -3207,8 +3225,9 @@ final class SimulatorDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
 enum SimulatorMain {
     static func main() {
         if CommandLine.arguments.dropFirst().first == "--drive" { Headless.run() }
-        let (session, block) = PaneApp.rexBlock(for: "the simulator")
         let environment = ProcessInfo.processInfo.environment
+        let terminal = environment["LEAF_SIM_SURFACE"] == "terminal"
+        let (session, block) = terminal ? ("", "") : PaneApp.rexBlock(for: "the simulator")
         let developerDir = environment["LEAF_DEVELOPER_DIR"] ?? ""
         guard let udid = environment["LEAF_SIM_UDID"], !udid.isEmpty,
               !developerDir.isEmpty || environment["LEAF_SIM_ADB"] != nil else {
@@ -3218,6 +3237,7 @@ enum SimulatorMain {
         let simulator = Simulator(session: session, block: block, udid: udid,
                                   name: environment["LEAF_SIM_NAME"] ?? "Simulator",
                                   runtime: environment["LEAF_SIM_RUNTIME"] ?? "", developerDir: developerDir)
-        PaneApp.run(SimulatorDelegate(simulator: simulator))
+        let surface = terminal ? SimSurface(simulator: simulator) : nil
+        PaneApp.run(SimulatorDelegate(simulator: simulator, surface: surface))
     }
 }

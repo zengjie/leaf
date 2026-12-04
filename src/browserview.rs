@@ -20,7 +20,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::{self, BufReader, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, Command as Process, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -54,12 +54,20 @@ const IDLE: Duration = Duration::from_millis(100);
 pub enum ViewFailed {
     #[error("this terminal doesn't show Kitty graphics")]
     NoGraphics,
-    #[error("couldn't start the browser at {path} ({error})")]
-    Start { path: String, error: io::Error },
+    #[error("couldn't start {what} at {path} ({error})")]
+    Start {
+        what: &'static str,
+        path: String,
+        error: io::Error,
+    },
     #[error("the terminal stopped responding ({0})")]
     Terminal(#[from] io::Error),
-    #[error("the browser's page process stopped ({0}). Run `leaf browser` again to reopen it")]
-    HelperStopped(String),
+    #[error("{what} stopped ({why}). Run `{reopen}` again to reopen it")]
+    HelperStopped {
+        what: &'static str,
+        reopen: &'static str,
+        why: String,
+    },
 }
 
 // MARK: The helper's protocol
@@ -320,13 +328,32 @@ struct Rows {
     /// The rows of the last frame, which the terminal holds.
     known: HashSet<RowKey>,
     grid: Option<Grid>,
+    /// Send moving pictures at half size (see `MOVING`). Off in tests
+    /// that count rows.
+    halve_moving: bool,
+    /// When the last frame was cut, to tell frames that keep coming.
+    last: Option<std::time::Instant>,
+    /// True when the last update went out at half size: the frame it came
+    /// from is cut again, sharp, once frames stop.
+    blurred: bool,
+    /// The rows of the last frame cut, however it went out, to tell how much
+    /// the next one changed.
+    previous: HashSet<RowKey>,
 }
 
 impl Rows {
     fn update(&mut self, grid: Grid, frame: &Frame) -> Option<Update> {
+        self.update_at(grid, frame, std::time::Instant::now())
+    }
+
+    fn update_at(&mut self, grid: Grid, frame: &Frame, now: std::time::Instant) -> Option<Update> {
         if grid.cols == 0 || grid.rows == 0 {
             return None;
         }
+        let soon = self
+            .last
+            .is_some_and(|last| now.duration_since(last) < MOVING);
+        self.last = Some(now);
         if (frame.width, frame.height) != grid.pixels() {
             self.known.clear();
             self.grid = None;
@@ -339,17 +366,83 @@ impl Rows {
         let size = frame.width as usize * 4 * usize::from(grid.cell.1);
         let cut: Vec<&[u8]> = frame.pixels.chunks_exact(size).collect();
         let rows = keys_of(&cut);
+        let unseen = rows
+            .iter()
+            .filter(|key| !self.previous.contains(key))
+            .count();
+        self.previous = rows.iter().copied().collect();
+        // Most of the pane changing, frame after frame: something moves
+        // (a phone turning, a page scrolling fast). Half the pixels each
+        // way cost a quarter of the time, so many more frames get through;
+        // the still picture is sent sharp once the moving stops.
+        self.blurred = self.halve_moving && soon && rows.len() >= 4 && unseen * 2 > rows.len();
+        if self.blurred {
+            // Each row at half its width and height, still one picture a
+            // row, so they're compressed on every core and repeated rows
+            // aren't sent twice. The terminal stretches each over its row.
+            let width = frame.width / 2;
+            let height = u32::from(grid.cell.1) / 2;
+            let halves: Vec<Vec<u8>> = cut
+                .iter()
+                .map(|row| {
+                    halved(&Frame {
+                        width: frame.width,
+                        height: u32::from(grid.cell.1),
+                        pixels: row.to_vec(),
+                    })
+                    .2
+                })
+                .collect();
+            let strips: Vec<&[u8]> = halves.iter().map(Vec::as_slice).collect();
+            // Named apart from the sharp rows they stand in for.
+            let keys: Vec<RowKey> = keys_of(&strips).into_iter().map(|key| key ^ HALF).collect();
+            return Some(self.rows(keys, &strips, width, height));
+        }
+        Some(self.rows(rows, &cut, frame.width, u32::from(grid.cell.1)))
+    }
+
+    /// The update for a frame cut into `cut`, named `keys`: pictures for
+    /// the rows the terminal lacks.
+    fn rows(&mut self, rows: Vec<RowKey>, cut: &[&[u8]], width: u32, height: u32) -> Update {
         let mut fresh: Vec<(RowKey, &[u8])> = Vec::new();
-        for (&key, &pixels) in rows.iter().zip(&cut) {
+        for (&key, &pixels) in rows.iter().zip(cut) {
             if !self.known.contains(&key) && !fresh.iter().any(|(seen, _)| *seen == key) {
                 fresh.push((key, pixels));
             }
         }
-        let height = u32::from(grid.cell.1);
-        let pictures = encode_all(&fresh, frame.width, height);
+        let pictures = encode_all(&fresh, width, height);
         self.known = rows.iter().copied().collect();
-        Some(Update::Rows { rows, pictures })
+        Update::Rows { rows, pictures }
     }
+}
+
+/// How soon a frame must follow the last for the picture to count as
+/// moving.
+const MOVING: Duration = Duration::from_millis(150);
+
+/// Marks the name of a row sent at half size.
+const HALF: RowKey = 0x9e37_79b9_7f4a_7c15;
+
+/// A frame at half its width and height, each pixel the average of four.
+fn halved(frame: &Frame) -> (u32, u32, Vec<u8>) {
+    let (width, height) = (frame.width / 2, frame.height / 2);
+    let stride = frame.width as usize * 4;
+    let mut out = Vec::with_capacity(width as usize * height as usize * 4);
+    for y in 0..height as usize {
+        let top = &frame.pixels[2 * y * stride..][..stride];
+        let bottom = &frame.pixels[(2 * y + 1) * stride..][..stride];
+        for x in 0..width as usize {
+            for channel in 0..4 {
+                let at = 8 * x + channel;
+                let sum = u16::from(top[at])
+                    + u16::from(top[at + 4])
+                    + u16::from(bottom[at])
+                    + u16::from(bottom[at + 4]);
+                out.push(((sum + 2) / 4) as u8);
+            }
+        }
+    }
+    (width, height, out)
 }
 
 /// Names rows by their content on every core: one core takes about 5ms
@@ -513,22 +606,50 @@ fn cut_frames(
     slot: &Mutex<Option<(u64, Update)>>,
     to: &Sender<Incoming>,
 ) {
-    let mut rows = Rows::default();
+    let mut rows = Rows {
+        halve_moving: true,
+        ..Rows::default()
+    };
+    // The last frame cut, kept while it went out at half size.
+    let mut held: Option<Frame> = None;
     loop {
         let frame = {
             let Ok(waiting) = latest.frame.lock() else {
                 return;
             };
-            let Ok(mut waiting) = latest.arrived.wait_while(waiting, |frame| frame.is_none())
+            // A picture sent at half size waits only until the moving stops.
+            let wait = if held.is_some() {
+                MOVING
+            } else {
+                Duration::from_secs(3600)
+            };
+            let Ok((mut waiting, _)) = latest
+                .arrived
+                .wait_timeout_while(waiting, wait, |frame| frame.is_none())
             else {
                 return;
             };
             waiting.take()
         };
-        let (Some(frame), Ok(grid)) = (frame, grid.lock().map(|grid| *grid)) else {
-            continue;
+        let Ok(grid) = grid.lock().map(|grid| *grid) else {
+            return;
         };
-        let Some(update) = rows.update(grid, &frame) else {
+        let update = match frame {
+            Some(frame) => {
+                let update = rows.update(grid, &frame);
+                held = rows.blurred.then_some(frame);
+                update
+            }
+            // Frames stopped: the last one, sharp.
+            None => match held.take() {
+                Some(frame) => {
+                    rows.last = None;
+                    rows.update(grid, &frame)
+                }
+                None => continue,
+            },
+        };
+        let Some(update) = update else {
             continue;
         };
         if let Ok(mut slot) = slot.lock() {
@@ -609,11 +730,14 @@ fn shortcut(action: BrowserAction) -> Option<Command> {
 
 struct App {
     helper: ChildStdin,
-    keys: Keymap<BrowserAction>,
+    keys: Option<Keymap<BrowserAction>>,
     grid: Arc<Mutex<Grid>>,
     /// Columns and rows of the terminal, and the pixels of one cell.
     size: (u16, u16),
     cell: (u16, u16),
+    /// Frame pixels per pixel the terminal reports: 2 where it reports a
+    /// Retina screen's cells in points, as Herdr and Rex do, else 1.
+    up: u16,
     /// Mouse positions come in pixels (SGR-Pixels, mode 1016), not cells.
     pixel_mouse: bool,
     /// How many times smaller than the pane the helper draws: 1, except for
@@ -628,6 +752,12 @@ struct App {
     rows: Vec<RowKey>,
     whole: Option<kitty::Image>,
     title: String,
+    /// The terminal's title before the helper names one.
+    default_title: &'static str,
+    /// For messages: what the helper is, and the command that reopens it.
+    what: &'static str,
+    reopen: &'static str,
+    answer: Answer,
     /// Text to put on the clipboard with OSC 52.
     copy: Option<String>,
     /// Replies to requests, from the threads that answer them.
@@ -636,6 +766,8 @@ struct App {
     log: BrowserLog,
     /// Updates drawn so far, counted for the log.
     drawn: u64,
+    /// Rows uploaded since the last logged update, for the log.
+    uploaded: u64,
 }
 
 impl App {
@@ -651,9 +783,14 @@ impl App {
     }
 
     /// Device pixels per point. A cell over 24 pixels tall comes from a
-    /// Retina screen; terminals report device pixels.
+    /// Retina screen whose terminal reports device pixels; a smaller one on
+    /// a Retina screen is in points, and frames are drawn `up` times larger.
     fn scale(&self) -> u32 {
-        if self.cell.1 >= 24 { 2 } else { 1 }
+        if self.cell.1 >= 24 {
+            2
+        } else {
+            u32::from(self.up)
+        }
     }
 
     fn resize(&mut self, cols: u16, rows: u16) {
@@ -665,8 +802,12 @@ impl App {
             && window.rows > 0
         {
             self.cell = (window.width / window.columns, window.height / window.rows);
+            self.log.line(&format!(
+                "terminal reports {}x{} pixels for {}x{} cells",
+                window.width, window.height, window.columns, window.rows
+            ));
         }
-        let cell = self.cell;
+        let cell = (self.cell.0 * self.up, self.cell.1 * self.up);
         let Ok(mut shared) = self.grid.lock() else {
             return;
         };
@@ -717,7 +858,13 @@ impl App {
             }
             return;
         }
-        match self.keys.actions(&key).first().copied() {
+        let Some(keys) = &self.keys else {
+            if let Some(command) = page_key(&key) {
+                self.send(&command);
+            }
+            return;
+        };
+        match keys.actions(&key).first().copied() {
             Some(BrowserAction::Quit) => self.quit = true,
             Some(action) => {
                 if let Some(command) = shortcut(action) {
@@ -736,7 +883,8 @@ impl App {
     /// The pixel a mouse report points at, in the frames the helper draws.
     fn pixel(&self, event: &MouseEvent) -> (u32, u32) {
         let (x, y) = self.pane_pixel(event);
-        (x / self.reduce, y / self.reduce)
+        let up = u32::from(self.up);
+        (x * up / self.reduce, y * up / self.reduce)
     }
 
     /// The pixel a mouse report points at, in the pane.
@@ -760,7 +908,7 @@ impl App {
     fn mouse(&mut self, event: MouseEvent) {
         let (x, y) = self.pixel(&event);
         let held = mods(event.modifiers);
-        let step = 3 * i32::from(self.cell.1) / self.reduce as i32;
+        let step = 3 * i32::from(self.cell.1 * self.up) / self.reduce as i32;
         let mouse = |action, button: MouseButton, mods| Command::Mouse {
             action,
             button: button.into(),
@@ -797,7 +945,7 @@ impl App {
                 // could end the terminal's title sequence early.
                 let title: String = title.chars().filter(|c| !c.is_control()).collect();
                 let title = match title.trim() {
-                    "" | "browser" => "leaf browser".to_owned(),
+                    "" | "browser" => self.default_title.to_owned(),
                     title => title.to_owned(),
                 };
                 if title != self.title {
@@ -810,15 +958,21 @@ impl App {
         }
     }
 
+    fn stopped(&self, why: String) -> ViewFailed {
+        ViewFailed::HelperStopped {
+            what: self.what,
+            reopen: self.reopen,
+            why,
+        }
+    }
+
     /// Answers a request on a thread: sending a question to the agent can
     /// take a moment. The reply goes back to the helper by `replies`.
     fn request(&self, line: String) {
         let replies = self.replies.clone();
+        let answer = Arc::clone(&self.answer);
         std::thread::spawn(move || {
-            // The pane is the browser now; there's no address line to show.
-            if let Some(reply) = crate::browser::answer(&line, |_| {})
-                && let Ok(text) = serde_json::to_string(&reply)
-            {
+            if let Some(text) = answer(&line) {
                 let _ = replies.send(Incoming::Reply(text));
             }
         });
@@ -857,6 +1011,7 @@ impl App {
                 let wanted: HashSet<RowKey> = rows.iter().copied().collect();
                 for (key, encoded) in pictures {
                     if wanted.contains(&key) && !self.pictures.contains_key(&key) {
+                        self.uploaded += 1;
                         let image = self.kitty.upload_encoded(&encoded, cols, 1, 1);
                         self.pictures.insert(key, image);
                     }
@@ -876,9 +1031,6 @@ impl App {
             }
         }
         self.drawn += 1;
-        if browserlog::worth_logging(self.drawn) {
-            self.log.line(&format!("drew update {}", self.drawn));
-        }
         true
     }
 
@@ -898,6 +1050,55 @@ impl App {
         };
         self.kitty.flush(&mut io::stdout(), &wanted)
     }
+}
+
+/// How many times larger than the terminal's cells to draw frames. A cell
+/// under 24 pixels tall on a Retina screen is measured in points, so frames
+/// that size would be stretched over twice the pixels and blur. The
+/// terminal scales each picture to the cells it's placed on, so a larger
+/// frame comes out sharp.
+fn sharpening(cell_height: u16, screen_scale: u16) -> u16 {
+    if cell_height >= 24 {
+        1
+    } else {
+        screen_scale.clamp(1, 2)
+    }
+}
+
+/// Pixels per point on the main display: 2 on a Retina screen, else 1.
+#[cfg(target_os = "macos")]
+fn screen_scale() -> u16 {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGMainDisplayID() -> u32;
+        fn CGDisplayCopyDisplayMode(display: u32) -> *mut std::ffi::c_void;
+        fn CGDisplayModeGetWidth(mode: *mut std::ffi::c_void) -> usize;
+        fn CGDisplayModeGetPixelWidth(mode: *mut std::ffi::c_void) -> usize;
+        fn CGDisplayModeRelease(mode: *mut std::ffi::c_void);
+    }
+    // SAFETY: plain CoreGraphics calls; the mode is checked for null and
+    // released once read.
+    unsafe {
+        let mode = CGDisplayCopyDisplayMode(CGMainDisplayID());
+        if mode.is_null() {
+            return 1;
+        }
+        let (points, pixels) = (
+            CGDisplayModeGetWidth(mode),
+            CGDisplayModeGetPixelWidth(mode),
+        );
+        CGDisplayModeRelease(mode);
+        if points > 0 && pixels >= points * 2 {
+            2
+        } else {
+            1
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn screen_scale() -> u16 {
+    1
 }
 
 /// The smallest whole factor that brings a `width` × `height` pane under
@@ -936,12 +1137,79 @@ fn decrpm_supported(reply: &[u8], mode: &[u8]) -> bool {
 
 /// Opens the page (or the start page) in this terminal until the person
 /// closes it. `executable` is the unpacked WebKit helper.
+/// A helper whose window a pane shows: the browser, or the simulator
+/// (`simview`). Both speak the protocol above.
+pub struct Pane {
+    /// The helper with its own environment; this view sets its stdin,
+    /// stdout and stderr, and whether the terminal is dark.
+    pub command: Process,
+    /// What messages call it: "the browser's page process".
+    pub what: &'static str,
+    /// The command that opens it again, for a message when it stops.
+    pub reopen: &'static str,
+    /// The terminal's title while it shows.
+    pub title: &'static str,
+    /// The environment variable that tells it the terminal is dark ("1")
+    /// or light ("0").
+    pub dark: &'static str,
+    /// The browser's shortcuts. Without them every key goes to the helper,
+    /// which closes the pane itself.
+    pub keys: Option<Keymap<BrowserAction>>,
+    /// Answers one of its requests, a JSON line, with a JSON line for it.
+    pub answer: Answer,
+}
+
+/// How a pane answers its helper's requests. Answering can take a while
+/// (sending a question to the agent), so it runs on a thread of its own.
+pub type Answer = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
 pub fn run(
     executable: &Path,
     url: Option<&str>,
     keys: Keymap<BrowserAction>,
     log: &BrowserLog,
 ) -> Result<(), ViewFailed> {
+    let mut command = Process::new(executable);
+    command
+        .env("LEAF_BROWSER_SURFACE", "terminal")
+        .env(
+            "LEAF_AGENT",
+            crate::agent::default_agent().unwrap_or_default(),
+        )
+        .env("LEAF_BROWSER_BAR", crate::browser::bar_path());
+    if let Some(url) = url {
+        command.env("LEAF_BROWSER_URL", url);
+    }
+    let answer: Answer = Arc::new(|line: &str| {
+        // The pane is the browser now; there's no address line to show.
+        crate::browser::answer(line, |_| {}).and_then(|reply| serde_json::to_string(&reply).ok())
+    });
+    show(
+        Pane {
+            command,
+            what: "the browser's page process",
+            reopen: "leaf browser",
+            title: "leaf browser",
+            dark: "LEAF_BROWSER_DARK",
+            keys: Some(keys),
+            answer,
+        },
+        log,
+    )
+}
+
+/// Shows a helper's window in this terminal until it closes.
+pub fn show(pane: Pane, log: &BrowserLog) -> Result<(), ViewFailed> {
+    let Pane {
+        mut command,
+        what,
+        reopen,
+        title,
+        dark,
+        keys,
+        answer,
+    } = pane;
+    let executable = PathBuf::from(command.get_program());
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let _ = execute!(
@@ -977,28 +1245,19 @@ pub fn run(
         "pixel mouse {pixel_mouse}, light theme {light:?}, keyboard enhancement {enhanced}; starting {}",
         executable.display()
     ));
-    let mut command = Process::new(executable);
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(log.helper_stderr().map_or_else(Stdio::null, Stdio::from))
-        .env("LEAF_BROWSER_SURFACE", "terminal")
-        .env(
-            "LEAF_AGENT",
-            crate::agent::default_agent().unwrap_or_default(),
-        )
-        .env("LEAF_BROWSER_BAR", crate::browser::bar_path());
+        .stderr(log.helper_stderr().map_or_else(Stdio::null, Stdio::from));
     if let Some(light) = light {
-        command.env("LEAF_BROWSER_DARK", if light { "0" } else { "1" });
-    }
-    if let Some(url) = url {
-        command.env("LEAF_BROWSER_URL", url);
+        command.env(dark, if light { "0" } else { "1" });
     }
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
             ratatui::restore();
             return Err(ViewFailed::Start {
+                what,
                 path: executable.display().to_string(),
                 error,
             });
@@ -1008,16 +1267,18 @@ pub fn run(
         let _ = child.kill();
         ratatui::restore();
         return Err(ViewFailed::Start {
+            what,
             path: executable.display().to_string(),
             error: io::Error::other("its input and output weren't connected"),
         });
     };
     let (cols, rows) = crossterm::terminal::size().unwrap_or((80, 24));
     let cell = (font.width.max(1), font.height.max(1));
+    let up = sharpening(cell.1, screen_scale());
     let grid = Arc::new(Mutex::new(Grid {
         cols,
         rows,
-        cell,
+        cell: (cell.0 * up, cell.1 * up),
         generation: 0,
     }));
     let (sender, receiver) = mpsc::channel();
@@ -1035,6 +1296,7 @@ pub fn run(
         grid,
         size: (cols, rows),
         cell,
+        up,
         pixel_mouse,
         reduce: 1,
         pressed: None,
@@ -1043,18 +1305,23 @@ pub fn run(
         rows: Vec::new(),
         whole: None,
         title: String::new(),
+        default_title: title,
+        what,
+        reopen,
+        answer,
         copy: None,
         replies: sender.clone(),
         quit: false,
         log: log.clone(),
         drawn: 0,
+        uploaded: 0,
     };
     let setup = execute!(
         io::stdout(),
         crossterm::cursor::Hide,
         EnableMouseCapture,
         EnableBracketedPaste,
-        SetTitle("leaf browser")
+        SetTitle(title)
     )
     .and_then(|()| {
         if enhanced {
@@ -1108,7 +1375,7 @@ fn event_loop(
             Ok(incoming) => Some(incoming),
             Err(RecvTimeoutError::Timeout) => None,
             Err(RecvTimeoutError::Disconnected) => {
-                return Err(ViewFailed::HelperStopped("its messages stopped".into()));
+                return Err(app.stopped("its messages stopped".into()));
             }
         };
         // Everything already waiting is handled before drawing.
@@ -1135,7 +1402,7 @@ fn event_loop(
                 Incoming::Frame => {}
                 // Closing from the browser sends `Closed` first.
                 Incoming::Gone(_) if app.quit => {}
-                Incoming::Gone(why) => return Err(ViewFailed::HelperStopped(why)),
+                Incoming::Gone(why) => return Err(app.stopped(why)),
             }
             if app.quit {
                 break;
@@ -1144,10 +1411,19 @@ fn event_loop(
         if app.take_update(slot) {
             // One synchronized update covers every row, so the terminal
             // never shows half of a change.
+            let started = std::time::Instant::now();
             queue!(io::stdout(), BeginSynchronizedUpdate)?;
             let drawn = app.flush_pixels();
             let ended = execute!(io::stdout(), EndSynchronizedUpdate);
             drawn.and(ended)?;
+            if browserlog::worth_logging(app.drawn) {
+                app.log.line(&format!(
+                    "drew update {}: {} new rows, written in {} ms",
+                    app.drawn,
+                    std::mem::take(&mut app.uploaded),
+                    started.elapsed().as_millis()
+                ));
+            }
         } else {
             // Clears away replaced pictures once they've been covered long enough.
             app.flush_pixels()?;
@@ -1165,6 +1441,16 @@ fn event_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cells_in_points_on_a_retina_screen_get_frames_twice_as_large() {
+        // Herdr and Rex report 9x18 points on a Retina screen.
+        assert_eq!(sharpening(18, 2), 2);
+        // Ghostty reports 18x36 device pixels there.
+        assert_eq!(sharpening(36, 2), 1);
+        // Small cells on an ordinary screen are pixels already.
+        assert_eq!(sharpening(18, 1), 1);
+    }
 
     fn message(kind: u8, body: &[u8]) -> Vec<u8> {
         let mut out = vec![kind];
@@ -1306,6 +1592,57 @@ mod tests {
             Update::Rows { rows, pictures } => (rows, pictures),
             Update::Whole(_) => panic!("expected rows"),
         }
+    }
+
+    #[test]
+    fn a_halved_frame_averages_each_square_of_four_pixels() {
+        let frame = Frame {
+            width: 2,
+            height: 2,
+            pixels: vec![
+                0, 10, 200, 255, 4, 10, 200, 255, 8, 10, 0, 255, 12, 10, 0, 255,
+            ],
+        };
+        assert_eq!(halved(&frame), (1, 1, vec![6, 10, 100, 255]));
+    }
+
+    #[test]
+    fn a_picture_that_keeps_moving_goes_out_at_half_size_and_sharp_once_it_stops() {
+        let grid = Grid {
+            cols: 4,
+            rows: 6,
+            cell: (2, 4),
+            generation: 0,
+        };
+        let mut cut = Rows {
+            halve_moving: true,
+            ..Rows::default()
+        };
+        let start = std::time::Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        // The first frame, and one that comes long after, go out row by row.
+        assert!(matches!(
+            cut.update_at(grid, &filled(grid, 1), at(0)),
+            Some(Update::Rows { .. })
+        ));
+        assert!(matches!(
+            cut.update_at(grid, &filled(grid, 2), at(500)),
+            Some(Update::Rows { .. })
+        ));
+        // Frame after frame with every row new: each row at half size.
+        let (rows, pictures) = rows_of(cut.update_at(grid, &filled(grid, 3), at(520)).unwrap());
+        assert!(cut.blurred);
+        assert_eq!(rows.len(), 6);
+        let picture = pictures.values().next().unwrap();
+        assert_eq!(picture.size(), (4, 2));
+        // A small change soon after goes out sharp: every row once more,
+        // since the terminal holds only their half-size stand-ins.
+        let mut small = filled(grid, 3);
+        paint(&mut small, grid, 0, 9);
+        let (rows, pictures) = rows_of(cut.update_at(grid, &small, at(540)).unwrap());
+        assert!(!cut.blurred);
+        assert_eq!(rows.len(), 6);
+        assert_eq!(pictures.len(), 2);
     }
 
     #[test]

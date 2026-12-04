@@ -16,7 +16,7 @@
 //! path to the person's agent and answers on the helper's stdin.
 
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
@@ -35,7 +35,7 @@ const DUO_HINGE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/leaf-duo-hing
 
 const USAGE: &str = "Usage: leaf sim install [--platform ios|android] [--yes]   download the selected platform’s models
        leaf sim list [--json]            installed iOS and Android simulators
-       leaf sim open <udid>              show one in this Rex pane, on a 3D phone
+       leaf sim open [udid | --android]  show one in this pane, on a 3D phone (without an id: pick one)
        leaf sim info                     the device and its screen size in pixels
        leaf sim snapshot [-i] [--diff]   the screen's elements, each with a ref (@e3) to act on;
                                          -i only what can be acted on, --diff only what changed
@@ -1019,6 +1019,110 @@ fn answer(device: &Device, line: &str) -> Reply {
     }
 }
 
+/// `leaf sim open` without an id, as the Herdr app's palette runs it: the
+/// only simulator installed, or the one picked from a numbered list. With
+/// `android`, the first Android phone, which puts a booted one first, as
+/// Rex's Leaf: Open Android Simulator does.
+fn pick(android: bool) -> Result<String, String> {
+    let mut listed = devices()?;
+    if android {
+        listed.retain(|device| device.udid.starts_with(androidsim::PREFIX));
+        return listed
+            .into_iter()
+            .next()
+            .map(|device| device.udid)
+            .ok_or_else(|| {
+                format!(
+                    "no Android phone emulator is installed. {}",
+                    androidsim::SETUP
+                )
+            });
+    }
+    match listed.len() {
+        0 => return Err(NONE_INSTALLED.into()),
+        1 => return Ok(listed.remove(0).udid),
+        _ => {}
+    }
+    if !std::io::stdin().is_terminal() {
+        return Err("more than one simulator is installed. Run `leaf sim list`, then `leaf sim open <udid>`.".into());
+    }
+    let mut err = std::io::stderr();
+    let _ = writeln!(err, "Open which simulator?");
+    for (n, device) in listed.iter().enumerate() {
+        let booted = if device.booted() { ", booted" } else { "" };
+        let _ = writeln!(
+            err,
+            "  {}. {} ({}{booted})",
+            n + 1,
+            device.name,
+            device.runtime
+        );
+    }
+    loop {
+        let _ = write!(err, "Number, or Enter to cancel: ");
+        let _ = err.flush();
+        let mut line = String::new();
+        if std::io::stdin()
+            .read_line(&mut line)
+            .map_err(|e| e.to_string())?
+            == 0
+        {
+            return Err("no simulator was picked, so none was opened.".into());
+        }
+        match chosen(&listed, &line) {
+            Choice::Device(udid) => return Ok(udid),
+            Choice::Cancel => return Err("no simulator was picked, so none was opened.".into()),
+            Choice::Again => {}
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Choice {
+    Device(String),
+    Cancel,
+    Again,
+}
+
+/// What a line typed at `pick`'s prompt picks: a device by its number.
+fn chosen(listed: &[Device], line: &str) -> Choice {
+    let line = line.trim();
+    if line.is_empty() {
+        return Choice::Cancel;
+    }
+    match line.parse::<usize>() {
+        Ok(n) if (1..=listed.len()).contains(&n) => Choice::Device(listed[n - 1].udid.clone()),
+        _ => Choice::Again,
+    }
+}
+
+/// Shows the simulator in this terminal, drawn with Kitty graphics, until
+/// it closes.
+fn in_terminal(command: Command, device: Device) -> Result<(), String> {
+    let device = std::sync::Arc::new(device);
+    let answers = std::sync::Arc::clone(&device);
+    let answer: crate::browserview::Answer =
+        std::sync::Arc::new(move |line: &str| serde_json::to_string(&answer(&answers, line)).ok());
+    let pane = crate::browserview::Pane {
+        command,
+        what: "the simulator pane",
+        reopen: "leaf sim open",
+        title: "leaf sim",
+        dark: "LEAF_PANE_DARK",
+        keys: None,
+        answer,
+    };
+    let log = crate::browserlog::BrowserLog::from_env();
+    match crate::browserview::show(pane, &log) {
+        Ok(()) => Ok(()),
+        Err(crate::browserview::ViewFailed::NoGraphics) => Err(format!(
+            "this terminal can't show {}: it needs Kitty graphics, outside tmux. Open it in the Herdr app, Ghostty, kitty or WezTerm, or in a Rex pane.",
+            device.name
+        )),
+        Err(error) => Err(format!("{error}.")),
+    }
+}
+
 /// The helper on disk, with the Duo's hinge helper beside it. The phone
 /// models are downloaded apart, by `leaf sim install` (see simmodels.rs).
 fn helper() -> Result<PathBuf, String> {
@@ -1044,14 +1148,20 @@ fn helper() -> Result<PathBuf, String> {
     Ok(dir.join("leaf-sim-host"))
 }
 
-/// `leaf sim open <udid>`: the device in this Rex pane until it closes.
+/// `leaf sim open <udid>`: the device in this pane until it closes. In Rex
+/// the helper's window floats over the pane; in any other terminal that
+/// shows Kitty graphics, such as the Herdr app, leaf draws the window's
+/// pixels in the pane (src/simsurface.swift).
 fn open(udid: &str) -> Result<(), String> {
-    let Some(block) = crate::agent::rex_block() else {
-        return Err("open the simulator from a Rex pane, or with Leaf: Open Simulator… in Rex's command palette.".into());
+    let rex = match crate::agent::rex_block() {
+        // Newer Rex sets only REX_BLOCK in a pane; the helper needs the session too.
+        Some(block) => Some((
+            crate::agent::rex_session_api_id()
+                .map_err(|error| format!("couldn't find this pane's Rex session: {error}"))?,
+            block,
+        )),
+        None => None,
     };
-    // Newer Rex sets only REX_BLOCK in a pane; the helper needs the session too.
-    let session = crate::agent::rex_session_api_id()
-        .map_err(|error| format!("couldn't find this pane's Rex session: {error}"))?;
     let android = udid.starts_with(androidsim::PREFIX);
     let listed = if android { devices()? } else { ios_devices()? };
     if listed.is_empty() {
@@ -1081,14 +1191,25 @@ fn open(udid: &str) -> Result<(), String> {
             device.platform().name(), device.platform().name().to_ascii_lowercase())
     })?;
     let executable = helper()?;
-    let rex = crate::agent::rex_program()?;
     let mut command = Command::new(&executable);
+    match &rex {
+        Some((session, block)) => {
+            command
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .env("REX_SESSION", session)
+                .env("REX_BLOCK", block)
+                .env("LEAF_REX", crate::agent::rex_program()?)
+                .env_remove("LEAF_SIM_SURFACE");
+        }
+        None => {
+            command
+                .env("LEAF_SIM_SURFACE", "terminal")
+                .env_remove("REX_SESSION")
+                .env_remove("REX_BLOCK");
+        }
+    }
     command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .env("REX_SESSION", session)
-        .env("REX_BLOCK", block)
-        .env("LEAF_REX", rex)
         .env(
             "LEAF_AGENT",
             crate::agent::default_agent().unwrap_or_default(),
@@ -1119,6 +1240,14 @@ fn open(udid: &str) -> Result<(), String> {
         command.env("LEAF_SIM_DUO", "1");
     } else {
         command.env_remove("LEAF_SIM_DUO");
+    }
+    if rex.is_none() {
+        if let Some(boot) = &_android_boot {
+            // The helper runs as this leaf's child, so the guardian waits
+            // for this leaf.
+            boot.guard(std::process::id())?;
+        }
+        return in_terminal(command, device);
     }
     let mut child = command.spawn().map_err(|e| {
         format!(
@@ -1226,6 +1355,8 @@ fn command(args: &[String]) -> Result<(), SimError> {
             println!("{reply}");
             Ok(())
         }
+        ["open"] => Ok(open(&pick(false)?)?),
+        ["open", "--android"] => Ok(open(&pick(true)?)?),
         ["open", udid] => Ok(open(udid)?),
         // Unpack the helper and print where, so a release can prove the
         // pane it ships runs, outside Rex.
@@ -1740,6 +1871,22 @@ mod tests {
             body: Body::ProMax17,
             version: vec![26, 1],
         }
+    }
+
+    #[test]
+    fn a_simulator_is_picked_by_its_number_and_enter_cancels() {
+        let mut second = device();
+        second.udid = "android-Pixel".into();
+        let listed = [device(), second];
+        assert_eq!(
+            chosen(&listed, "2\n"),
+            Choice::Device("android-Pixel".into())
+        );
+        assert_eq!(chosen(&listed, " 1 "), Choice::Device("B2".into()));
+        assert_eq!(chosen(&listed, "\n"), Choice::Cancel);
+        assert_eq!(chosen(&listed, "3"), Choice::Again);
+        assert_eq!(chosen(&listed, "0"), Choice::Again);
+        assert_eq!(chosen(&listed, "iphone"), Choice::Again);
     }
 
     #[test]
