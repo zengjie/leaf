@@ -16,9 +16,22 @@
 // (`Simulator.replied`). stdout: framed messages (src/offscreen.swift).
 //
 // Environment: LEAF_SIM_SURFACE=terminal picks this mode; LEAF_PANE_DARK
-// (1 dark, 0 light) follows the terminal's colors.
+// (1 dark, 0 light) follows the terminal's colors; LEAF_BROWSER_LOG (set:
+// lines on stderr, which leaf adds to its log).
 
 import AppKit
+
+/// Lines for leaf's log, on stderr, when `LEAF_BROWSER_LOG` is set.
+enum SimLog {
+    static let on = !(ProcessInfo.processInfo.environment["LEAF_BROWSER_LOG"] ?? "").isEmpty
+    static let started = Date()
+
+    static func line(_ text: @autoclosure () -> String) {
+        guard on else { return }
+        let seconds = String(format: "%8.3f", Date().timeIntervalSince(started))
+        FileHandle.standardError.write(Data("[helper \(seconds)] \(text())\n".utf8))
+    }
+}
 
 final class SimSurface: NSObject {
     let simulator: Simulator
@@ -43,6 +56,11 @@ final class SimSurface: NSObject {
     var lastCapture = Date.distantPast
     var busyUntil = Date.distantPast
     var lastPress: (point: NSPoint, time: TimeInterval, count: Int)?
+    /// Where `place` put the window, to notice macOS moving it.
+    var placed = NSRect.zero
+    /// Captures of another size than the frame, counted for the log. Read
+    /// and written on `packing`.
+    var unusual = 0
 
     /// Frames while something moves: the phone turning, the device's
     /// screen changing, input.
@@ -73,9 +91,24 @@ final class SimSurface: NSObject {
         let timer = Timer(timeInterval: SimSurface.busyRate / 2, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(timer, forMode: .common)
         // Rex's refresh notices a device shut down elsewhere; here this does.
+        // It also puts the window back if macOS moved it: when displays are
+        // added, removed or rearranged, macOS keeps windows on them, and a
+        // window pushed onto a display would show, or shrunk, lose its top
+        // and with it the bar.
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            self?.simulator.checkForShutdown()
+            guard let self else { return }
+            self.simulator.checkForShutdown()
+            if self.window.frame != self.placed {
+                SimLog.line("window moved to \(NSStringFromRect(self.window.frame)), not \(NSStringFromRect(self.placed)); placing it again")
+                self.place()
+            }
         }
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            SimLog.line("displays changed: \(NSScreen.screens.map { NSStringFromRect($0.frame) })")
+            self?.place()
+        }
+        SimLog.line("started; screens \(NSScreen.screens.map { NSStringFromRect($0.frame) }); window \(NSStringFromRect(window.frame))")
         busy()
     }
 
@@ -84,7 +117,9 @@ final class SimSurface: NSObject {
         let frame = Offscreen.spot(for: size, on: screens, scale: scale)
             ?? NSRect(x: -32000, y: -32000, width: size.width + 1, height: size.height)
         window.setFrame(frame, display: true)
+        placed = window.frame
         simulator.root.frame = NSRect(origin: .zero, size: size)
+        busy()
     }
 
     // MARK: Input
@@ -255,6 +290,10 @@ final class SimSurface: NSObject {
             switch Offscreen.packed(image, content: content, width: width, height: height) {
             case .frame(let body): self.send(body)
             case .unusual(let picture):
+                self.unusual += 1
+                if self.unusual <= 3 || self.unusual % 100 == 0 {
+                    SimLog.line("capture \(self.unusual) was \(picture.width)x\(picture.height) for \(width)x\(height); redrawn")
+                }
                 if let body = SimSurface.drawn(picture, width: width, height: height) { self.send(body) } else { self.done() }
             case .blank: self.done()
             }

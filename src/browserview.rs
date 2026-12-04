@@ -296,18 +296,45 @@ enum Update {
     Rows {
         rows: Vec<RowKey>,
         pictures: HashMap<RowKey, Encoded>,
+        /// Every row's picture is here: the terminal may have lost the ones
+        /// it held (see `AFRESH`), so they all go again.
+        afresh: bool,
     },
 }
 
 impl Update {
+    /// The same rows, marked to replace everything the terminal holds.
+    fn afresh(self) -> Update {
+        match self {
+            Update::Rows { rows, pictures, .. } => Update::Rows {
+                rows,
+                pictures,
+                afresh: true,
+            },
+            whole => whole,
+        }
+    }
+
     /// Folds a newer update into this one, which hasn't been shown yet: the
     /// newer layout wins, and every picture either brings stays, since the
     /// newer one counts on the older one's having arrived.
     fn merge(&mut self, newer: Update) {
         let older = std::mem::replace(self, newer);
-        if let (Update::Rows { pictures: kept, .. }, Update::Rows { rows, pictures }) =
-            (older, self)
+        if let (
+            Update::Rows {
+                pictures: kept,
+                afresh: older_afresh,
+                ..
+            },
+            Update::Rows {
+                rows,
+                pictures,
+                afresh,
+            },
+        ) = (older, self)
         {
+            // The newer one counts on the older one's starting over.
+            *afresh |= older_afresh;
             // Rows the newest layout doesn't show are of no use; one that
             // comes back later is encoded again.
             for (key, picture) in kept {
@@ -399,13 +426,24 @@ impl Rows {
         }
         let pictures = encode_all(&fresh, width, height);
         self.known = rows.iter().copied().collect();
-        Update::Rows { rows, pictures }
+        Update::Rows {
+            rows,
+            pictures,
+            afresh: false,
+        }
     }
 }
 
 /// How soon a frame must follow the last for the picture to count as
 /// moving.
 const MOVING: Duration = Duration::from_millis(150);
+
+/// How long the pane stays still before every row is sent once more. The
+/// terminal can lose pictures leaf still counts on: in the Herdr app the
+/// simulator's bar went blank while the phone below it kept changing, and
+/// came back only when the pane was resized. Rows that never change would
+/// otherwise never be sent again.
+const AFRESH: Duration = Duration::from_secs(1);
 
 /// A frame at half its width and height, each pixel the average of four.
 fn halved(frame: &Frame) -> (u32, u32, Vec<u8>) {
@@ -594,16 +632,22 @@ fn cut_frames(
         halve_moving: true,
         ..Rows::default()
     };
-    // The last frame cut, kept while it went out at half size.
-    let mut held: Option<Frame> = None;
+    // The last frame cut; whether it went out at half size; and whether the
+    // pane has been sent whole again since (see `AFRESH`).
+    let mut last: Option<Frame> = None;
+    let mut blurred = false;
+    let mut refreshed = true;
     loop {
         let frame = {
             let Ok(waiting) = latest.frame.lock() else {
                 return;
             };
-            // A picture sent at half size waits only until the moving stops.
-            let wait = if held.is_some() {
+            // A picture sent at half size waits only until the moving
+            // stops; a sharp one until the pane has been still a moment.
+            let wait = if blurred {
                 MOVING
+            } else if !refreshed && last.is_some() {
+                AFRESH
             } else {
                 Duration::from_secs(3600)
             };
@@ -621,17 +665,29 @@ fn cut_frames(
         let update = match frame {
             Some(frame) => {
                 let update = rows.update(grid, &frame);
-                held = rows.blurred.then_some(frame);
+                blurred = rows.blurred;
+                refreshed = false;
+                last = Some(frame);
                 update
             }
-            // Frames stopped: the last one, sharp.
-            None => match held.take() {
-                Some(frame) => {
-                    rows.last = None;
-                    rows.update(grid, &frame)
-                }
-                None => continue,
-            },
+            // Frames stopped: the last one, sharp. Every row goes, as the
+            // half-size picture replaced them all.
+            None if blurred => {
+                blurred = false;
+                refreshed = true;
+                rows.last = None;
+                last.as_ref().and_then(|frame| rows.update(grid, frame))
+            }
+            // Still for a moment: every row once more.
+            None if !refreshed => {
+                refreshed = true;
+                rows.known.clear();
+                rows.last = None;
+                last.as_ref()
+                    .and_then(|frame| rows.update(grid, frame))
+                    .map(Update::afresh)
+            }
+            None => continue,
         };
         let Some(update) = update else {
             continue;
@@ -1008,9 +1064,20 @@ impl App {
                 self.rows.clear();
                 self.whole = Some(self.kitty.upload_encoded(&encoded, cols, self.size.1, 1));
             }
-            Update::Rows { rows, pictures } => {
+            Update::Rows {
+                rows,
+                pictures,
+                afresh,
+            } => {
                 if let Some(old) = self.whole.take() {
                     self.kitty.free(old);
+                }
+                if afresh {
+                    for (_, old) in self.pictures.drain() {
+                        self.kitty.free(old);
+                    }
+                    self.log
+                        .line(&format!("sending all {} rows again", rows.len()));
                 }
                 let wanted: HashSet<RowKey> = rows.iter().copied().collect();
                 for (key, encoded) in pictures {
@@ -1606,7 +1673,7 @@ mod tests {
 
     fn rows_of(update: Update) -> (Vec<RowKey>, HashMap<RowKey, Encoded>) {
         match update {
-            Update::Rows { rows, pictures } => (rows, pictures),
+            Update::Rows { rows, pictures, .. } => (rows, pictures),
             Update::Whole(_) => panic!("expected rows"),
         }
     }
@@ -1766,15 +1833,42 @@ mod tests {
     }
 
     #[test]
+    fn a_pane_sent_afresh_stays_afresh_when_a_newer_update_folds_in() {
+        let picture = || Encoded::bgra(1, 1, &[0, 0, 0, 255]).unwrap();
+        let mut waiting = Update::Rows {
+            rows: vec![1, 2],
+            pictures: HashMap::from([(1, picture()), (2, picture())]),
+            afresh: false,
+        }
+        .afresh();
+        // The newer one counts on rows 1 and 2 arriving anew.
+        waiting.merge(Update::Rows {
+            rows: vec![1, 3],
+            pictures: HashMap::from([(3, picture())]),
+            afresh: false,
+        });
+        let Update::Rows {
+            pictures, afresh, ..
+        } = waiting
+        else {
+            panic!("expected rows");
+        };
+        assert!(afresh);
+        assert!(pictures.contains_key(&1) && pictures.contains_key(&3));
+    }
+
+    #[test]
     fn a_newer_update_keeps_the_pictures_an_unshown_one_brought_that_it_still_shows() {
         let picture = || Encoded::bgra(1, 1, &[0, 0, 0, 255]).unwrap();
         let mut waiting = Update::Rows {
             rows: vec![1, 2],
             pictures: HashMap::from([(1, picture()), (2, picture())]),
+            afresh: false,
         };
         waiting.merge(Update::Rows {
             rows: vec![2, 3],
             pictures: HashMap::from([(3, picture())]),
+            afresh: false,
         });
         let (rows, pictures) = rows_of(waiting);
         assert_eq!(rows, vec![2, 3]);
@@ -1785,6 +1879,7 @@ mod tests {
         whole.merge(Update::Rows {
             rows: vec![5],
             pictures: HashMap::from([(5, picture())]),
+            afresh: false,
         });
         assert!(matches!(whole, Update::Rows { .. }));
     }
