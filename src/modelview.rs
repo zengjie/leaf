@@ -19,7 +19,7 @@ use crossterm::terminal::{
 use crossterm::{execute, queue};
 use image::RgbaImage;
 use ratatui::layout::Rect;
-use ratatui_image::picker::{Picker, ProtocolType};
+use ratatui_image::picker::ProtocolType;
 use serde::{Deserialize, Serialize};
 use unicode_width::UnicodeWidthChar;
 
@@ -47,7 +47,8 @@ impl TerminalView {
             kitty: Kitty::default(),
             frame: None,
         };
-        let picker = Picker::from_query_stdio().map_err(|e| e.to_string())?;
+        // The Herdr app answers Kitty late (see termpics.rs).
+        let picker = crate::termpics::picker();
         if picker.protocol_type() != ProtocolType::Kitty || picker.tmux_detected() {
             return Err(NEEDS_TERMINAL.into());
         }
