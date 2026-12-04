@@ -32,6 +32,13 @@ const AGENTS: &[&str] = &[
     "auggie",
     "grok",
     "pi",
+    "antigravity",
+    "agy",
+    "kimi",
+    "kiro",
+    "kiro-cli",
+    "codebuff",
+    "openhands",
 ];
 
 #[derive(Debug, thiserror::Error)]

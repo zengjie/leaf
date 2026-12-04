@@ -432,7 +432,11 @@ fn hc_label(printed: &str, name: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Live terminals in `hc ls --json` running an agent CLI, with its name.
+/// Live terminals in `hc ls --json` running an agent, with its name. An
+/// agent is what Herdr calls one: a terminal whose program reports a status
+/// (`working`, `idle`…), so every agent Herdr knows counts, Antigravity
+/// and Kimi as much as Claude Code. One that hasn't reported yet counts when
+/// leaf knows its program's name.
 fn hc_agents(printed: &str) -> Vec<(String, String)> {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(printed) else {
         return Vec::new();
@@ -447,8 +451,17 @@ fn hc_agents(printed: &str) -> Vec<(String, String)> {
         .filter(|t| t.get("state").and_then(|s| s.as_str()) == Some("live"))
         .filter_map(|t| {
             let address = t.get("address")?.as_str()?;
-            let name = agent::agent_name(t.get("agent")?.as_str()?)?;
-            Some((address.to_owned(), name.to_owned()))
+            let program = t.get("agent")?.as_str()?;
+            let reports = t
+                .get("status")
+                .and_then(|s| s.as_str())
+                .is_some_and(|s| !s.is_empty());
+            let name = match agent::agent_name(program) {
+                Some(name) => name.to_owned(),
+                None if reports => program.to_owned(),
+                None => return None,
+            };
+            Some((address.to_owned(), name))
         })
         .collect()
 }
@@ -708,13 +721,18 @@ mod tests {
             {"address": "t1", "agent": "zsh", "state": "live"},
             {"address": "t2", "agent": "codex", "state": "live"},
             {"address": "t3", "agent": "claude", "state": "finished"},
-            {"address": "t4", "agent": "claude", "state": "live"}
+            {"address": "t4", "agent": "claude", "state": "live"},
+            {"address": "t5", "agent": "antigravity", "state": "live", "status": "idle"},
+            {"address": "t6", "agent": "env", "state": "live"}
         ]}"#;
+        // Herdr's agents report a status, whatever their program; a known
+        // agent counts before its first report.
         assert_eq!(
             hc_agents(listed),
             vec![
                 ("t2".to_owned(), "codex".to_owned()),
-                ("t4".to_owned(), "claude".to_owned())
+                ("t4".to_owned(), "claude".to_owned()),
+                ("t5".to_owned(), "antigravity".to_owned())
             ]
         );
         assert_eq!(
