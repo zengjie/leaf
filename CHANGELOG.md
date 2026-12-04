@@ -24,6 +24,7 @@
 - `leaf sim open` works outside Rex, in any terminal that shows Kitty graphics, such as the Herdr app, Ghostty or kitty: the 3D phone, its bar and the Ask card are drawn in the pane, and clicks, drags and keys reach the device. Without an ID it opens the only simulator installed or asks which one, and `--android` opens the first Android phone. The Herdr app's palette has **Leaf: Open Simulator…** and **Leaf: Open Android Simulator**.
 - `leaf browser` stays sharp with an ordinary external display to the left of a Retina screen. Its off-screen window sat on the external display, so pages were drawn at half the pixels and blurred.
 - `leaf browser` and the simulator in a terminal keep up with motion: while most of the pane changes frame after frame, such as a phone turning or a page scrolling fast, rows are sent at half size, and the still picture goes out sharp once the motion stops. In the Herdr app a whole-pane animation went from about 7 to about 50 updates a second.
+- 3D models open in the Herdr app too, which answers the Kitty graphics question late.
 
 <!-- TODO(license): Add attribution for the Galaxy S26 Ultra model. -->
 
