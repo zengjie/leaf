@@ -12,7 +12,10 @@
 # pushed with the HOMEBREW_TAP_DEPLOY_KEY secret (a write deploy key on the tap).
 #
 # A fork releases the same way: its builds upgrade from, and install.sh is
-# checked against, the fork's own releases, and the tap is left alone.
+# checked against, the fork's own releases, and the tap is left alone. A fork
+# numbers its releases <upstream version>-fork.<N>, such as 0.20.2-fork.1:
+# the upstream release it's built on, and a count of its own releases that
+# only goes up (see `Version` in src/upgrade.rs).
 #
 # Pull requests run only `cargo build --locked`. The complete release workflow
 # runs only when a v tag is pushed.
@@ -286,9 +289,10 @@ jobs:
         run: |
           set -euo pipefail
           # A version with a suffix (v1.2.0-rc.1) is a pre-release, which
-          # `releases/latest`, `leaf upgrade` and install.sh never pick.
+          # `releases/latest`, `leaf upgrade` and install.sh never pick. A
+          # fork's own release (v1.2.0-fork.3) is a release like any other.
           flags=()
-          case "$TAG" in *-*) flags+=(--prerelease) ;; esac
+          case "$TAG" in *-fork.*) ;; *-*) flags+=(--prerelease) ;; esac
           if gh release view "$TAG" > /dev/null 2>&1; then
             # A re-run replaces the files of the release made before.
             gh release upload "$TAG" dist/* --clobber
