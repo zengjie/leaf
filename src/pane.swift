@@ -381,8 +381,8 @@ class PaneController: NSObject {
     var lastInputAt = Date.distantPast
     /// True in a terminal pane rather than over a Rex block.
     var inTerminal: Bool { block.isEmpty }
-    /// In a terminal: tells leaf the pane closed, then quits.
-    var closeInTerminal: (() -> Never)?
+    /// In a terminal: tells leaf the pane closed, and quits once that's out.
+    var closeInTerminal: (() -> Void)?
 
     init(session: String, block: String) {
         self.session = session
@@ -415,6 +415,7 @@ class PaneController: NSObject {
         if inTerminal, let close = closeInTerminal {
             willShutDown()
             close()
+            return
         }
         let session = session, block = block
         window.orderOut(nil)

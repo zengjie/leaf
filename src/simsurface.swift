@@ -61,6 +61,8 @@ final class SimSurface: NSObject {
     /// Captures of another size than the frame, counted for the log. Read
     /// and written on `packing`.
     var unusual = 0
+    /// Set once the pane is closing: no more frames go to leaf.
+    var closing = false
 
     /// Frames while something moves: the phone turning, the device's
     /// screen changing, input.
@@ -75,10 +77,12 @@ final class SimSurface: NSObject {
         super.init()
         simulator.terminalOutput = output
         let output = output
-        simulator.closeInTerminal = {
+        simulator.closeInTerminal = { [weak self] in
+            self?.closing = true
+            // `close` quits once leaf has the message. Should leaf have
+            // stopped reading, the write never ends; quit anyway.
             output.close()
-            // `close` quits once leaf has the message.
-            while true { Thread.sleep(forTimeInterval: 1) }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 2) { exit(0) }
         }
     }
 
@@ -272,7 +276,7 @@ final class SimSurface: NSObject {
     func tick() {
         let now = Date()
         let rate = now < busyUntil ? SimSurface.busyRate : SimSurface.idleRate
-        guard inFlight < SimSurface.depth, now.timeIntervalSince(lastCapture) >= rate * 0.9 else { return }
+        guard !closing, inFlight < SimSurface.depth, now.timeIntervalSince(lastCapture) >= rate * 0.9 else { return }
         capture()
     }
 

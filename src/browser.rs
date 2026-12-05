@@ -456,20 +456,41 @@ fn in_terminal(url: Option<&str>) -> Option<ExitCode> {
 }
 
 /// Opens a local web page in the browser when it can run here, as
-/// `leaf open page.html` does: drawn in this terminal, or over the Rex pane.
-/// `None` when it can't (not macOS 13 or later, or a terminal without Kitty
-/// graphics outside Rex), and the page is left for the reader.
+/// `leaf open page.html` does for a person at a terminal: drawn in it, or
+/// over the Rex pane. `None` leaves the page for the reader: when no person
+/// is at a terminal (an agent's `leaf open`, which expects the reader), on
+/// macOS before 13 or off macOS, in a terminal without Kitty graphics
+/// outside Rex, and when the browser can't start, a bad `config.toml`
+/// included, which the reader then reports.
 pub fn open_page(path: &std::path::Path) -> Option<ExitCode> {
     if !cfg!(target_os = "macos") || macos_version().is_some_and(|version| version < (13, 0)) {
         return None;
     }
-    helper().ok()?;
-    let url = page_url(path)?;
-    if let Some(code) = in_terminal(Some(&url)) {
-        return Some(code);
+    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+        return None;
     }
-    crate::agent::rex_block()?;
-    Some(run(&["--overlay".to_owned(), url]))
+    let url = page_url(path)?;
+    let keys = crate::config::load().ok()?.keys.browser;
+    let executable = helper().ok()?;
+    let log = crate::browserlog::BrowserLog::from_env();
+    match crate::browserview::run(&executable, Some(&url), keys, &log) {
+        Ok(()) => Some(ExitCode::SUCCESS),
+        Err(crate::browserview::ViewFailed::NoGraphics) => {
+            crate::agent::rex_block()?;
+            Some(run(&["--overlay".to_owned(), url]))
+        }
+        Err(
+            error @ (crate::browserview::ViewFailed::Start { .. }
+            | crate::browserview::ViewFailed::HelperStopped { .. }),
+        ) => {
+            log.line(&format!("{error}; the reader shows the page instead"));
+            None
+        }
+        Err(error) => {
+            eprintln!("leaf: {error}.");
+            Some(ExitCode::FAILURE)
+        }
+    }
 }
 
 /// The `file://` address of a page on disk.

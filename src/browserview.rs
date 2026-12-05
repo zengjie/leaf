@@ -445,6 +445,18 @@ const MOVING: Duration = Duration::from_millis(150);
 /// otherwise never be sent again.
 const AFRESH: Duration = Duration::from_secs(1);
 
+/// The longest the pane goes without every row sent once more, for a pane
+/// that never stays still for `AFRESH`: a video, a spinner or a blinking
+/// caret keeps frames coming, and a lost picture of a row that doesn't
+/// change would stay lost.
+const AFRESH_ANYWAY: Duration = Duration::from_secs(5);
+
+/// Whether the next frame goes out with every row, `since` after the pane
+/// was last sent whole.
+fn due_afresh(since: Duration) -> bool {
+    since >= AFRESH_ANYWAY
+}
+
 /// A frame at half its width and height, each pixel the average of four.
 fn halved(frame: &Frame) -> (u32, u32, Vec<u8>) {
     let (width, height) = (frame.width / 2, frame.height / 2);
@@ -637,6 +649,9 @@ fn cut_frames(
     let mut last: Option<Frame> = None;
     let mut blurred = false;
     let mut refreshed = true;
+    // When the terminal last got the whole pane: every row, or one picture
+    // over all of it.
+    let mut whole_at = std::time::Instant::now();
     loop {
         let frame = {
             let Ok(waiting) = latest.frame.lock() else {
@@ -664,11 +679,23 @@ fn cut_frames(
         };
         let update = match frame {
             Some(frame) => {
+                let afresh = due_afresh(whole_at.elapsed());
+                if afresh {
+                    rows.known.clear();
+                    rows.last = None;
+                }
                 let update = rows.update(grid, &frame);
                 blurred = rows.blurred;
+                if afresh || blurred {
+                    whole_at = std::time::Instant::now();
+                }
                 refreshed = false;
                 last = Some(frame);
-                update
+                if afresh {
+                    update.map(Update::afresh)
+                } else {
+                    update
+                }
             }
             // Frames stopped: the last one, sharp. Every row goes, as the
             // half-size picture replaced them all.
@@ -681,6 +708,7 @@ fn cut_frames(
             // Still for a moment: every row once more.
             None if !refreshed => {
                 refreshed = true;
+                whole_at = std::time::Instant::now();
                 rows.known.clear();
                 rows.last = None;
                 last.as_ref()
@@ -771,6 +799,7 @@ fn shortcut(action: BrowserAction) -> Option<Command> {
 struct App {
     helper: ChildStdin,
     keys: Option<Keymap<BrowserAction>>,
+    quit_only: bool,
     grid: Arc<Mutex<Grid>>,
     /// Columns and rows of the terminal, and the pixels of one cell.
     size: (u16, u16),
@@ -825,15 +854,9 @@ impl App {
         }
     }
 
-    /// Device pixels per point. A cell over 24 pixels tall comes from a
-    /// Retina screen whose terminal reports device pixels; a smaller one on
-    /// a Retina screen is in points, and frames are drawn `up` times larger.
+    /// Device pixels per point, which the helper lays pages out at.
     fn scale(&self) -> u32 {
-        if self.cell.1 >= 24 {
-            2
-        } else {
-            u32::from(self.up)
-        }
+        u32::from(points_to_pixels(self.cell.1, self.up, screen_scale()))
     }
 
     fn resize(&mut self, cols: u16, rows: u16) {
@@ -845,6 +868,10 @@ impl App {
             && window.rows > 0
         {
             self.cell = (window.width / window.columns, window.height / window.rows);
+            // This size can come in other units than the font size the
+            // pane started with, so how much larger to draw is worked out
+            // again from it.
+            self.up = sharpening(self.cell.1, screen_scale());
             self.log.line(&format!(
                 "terminal reports {}x{} pixels for {}x{} cells",
                 window.width, window.height, window.columns, window.rows
@@ -902,13 +929,7 @@ impl App {
             }
             return;
         }
-        let Some(keys) = &self.keys else {
-            if let Some(command) = page_key(&key) {
-                self.send(&command);
-            }
-            return;
-        };
-        match keys.actions(&key).first().copied() {
+        match leafs_key(self.keys.as_ref(), self.quit_only, &key) {
             Some(BrowserAction::Quit) => self.quit = true,
             Some(action) => {
                 if let Some(command) = shortcut(action) {
@@ -923,7 +944,6 @@ impl App {
         }
     }
 
-    /// The pixel a mouse report points at.
     /// The pixel a mouse report points at, in the frames the helper draws.
     fn pixel(&self, event: &MouseEvent) -> (u32, u32) {
         let (x, y) = self.pane_pixel(event);
@@ -1136,6 +1156,18 @@ fn sharpening(cell_height: u16, screen_scale: u16) -> u16 {
     }
 }
 
+/// Device pixels per point in frames drawn `up` times larger than cells
+/// `cell_height` tall. A cell 24 pixels tall or more is taken to be in
+/// device pixels already, as a terminal on a Retina screen reports them; a
+/// smaller one is in points, and `up` turns it into device pixels.
+fn points_to_pixels(cell_height: u16, up: u16, screen_scale: u16) -> u16 {
+    if cell_height >= 24 {
+        screen_scale.clamp(1, 2)
+    } else {
+        up
+    }
+}
+
 /// Pixels per point on the main display: 2 on a Retina screen, else 1.
 #[cfg(target_os = "macos")]
 fn screen_scale() -> u16 {
@@ -1226,6 +1258,10 @@ pub struct Pane {
     /// The browser's shortcuts. Without them every key goes to the helper,
     /// which closes the pane itself.
     pub keys: Option<Keymap<BrowserAction>>,
+    /// Only the `quit` key of `keys` is leaf's, and every other key goes to
+    /// the helper: the simulator has no page shortcuts, and a terminal
+    /// usually keeps `cmd+w` for itself.
+    pub quit_only: bool,
     /// Answers one of its requests, a JSON line, with a JSON line for it.
     pub answer: Answer,
 }
@@ -1263,6 +1299,7 @@ pub fn run(
             title: "leaf browser",
             dark: "LEAF_BROWSER_DARK",
             keys: Some(keys),
+            quit_only: false,
             answer,
         },
         log,
@@ -1278,6 +1315,7 @@ pub fn show(pane: Pane, log: &BrowserLog) -> Result<(), ViewFailed> {
         title,
         dark,
         keys,
+        quit_only,
         answer,
     } = pane;
     let executable = PathBuf::from(command.get_program());
@@ -1369,6 +1407,7 @@ pub fn show(pane: Pane, log: &BrowserLog) -> Result<(), ViewFailed> {
     let mut app = App {
         helper: to_helper,
         keys,
+        quit_only,
         grid,
         size: (cols, rows),
         cell,
@@ -1436,10 +1475,34 @@ pub fn show(pane: Pane, log: &BrowserLog) -> Result<(), ViewFailed> {
         crossterm::cursor::Show
     );
     ratatui::restore();
+    // Dropping the app closes the helper's input, and the helper quits on
+    // its own: the simulator's lets go of its control socket on the way.
     drop(app);
+    end_helper(&mut child, Duration::from_secs(1));
+    result
+}
+
+/// The action of leaf's own a key does, or `None` when it goes to the page.
+fn leafs_key(
+    keys: Option<&Keymap<BrowserAction>>,
+    quit_only: bool,
+    key: &KeyEvent,
+) -> Option<BrowserAction> {
+    let action = keys?.actions(key).first().copied()?;
+    (!quit_only || action == BrowserAction::Quit).then_some(action)
+}
+
+/// Waits up to `grace` for the helper to quit, then kills it.
+fn end_helper(child: &mut std::process::Child, grace: Duration) {
+    let until = std::time::Instant::now() + grace;
+    while std::time::Instant::now() < until {
+        if !matches!(child.try_wait(), Ok(None)) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let _ = child.kill();
     let _ = child.wait();
-    result
 }
 
 fn event_loop(
@@ -1534,6 +1597,77 @@ mod tests {
         assert_eq!(sharpening(36, 2), 1);
         // Small cells on an ordinary screen are pixels already.
         assert_eq!(sharpening(18, 1), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_helper_quits_on_its_own_when_it_can_and_is_killed_when_it_wont() {
+        use std::process::{Command, Stdio};
+        let mut polite = Command::new("/bin/sh")
+            .args(["-c", "read -r _; exit 3"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        drop(polite.stdin.take());
+        end_helper(&mut polite, Duration::from_secs(5));
+        assert_eq!(polite.wait().unwrap().code(), Some(3));
+        let mut stuck = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let started = std::time::Instant::now();
+        end_helper(&mut stuck, Duration::from_millis(100));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!(stuck.wait().unwrap().code(), None);
+    }
+
+    #[test]
+    fn the_simulator_pane_closes_with_the_quit_key_and_passes_every_other_key_on() {
+        let keys = Keymap::<BrowserAction>::with(&Default::default()).unwrap();
+        let press = |code, modifiers| KeyEvent::new(code, modifiers);
+        let ctrl_q = press(KeyCode::Char('q'), KeyModifiers::CONTROL);
+        assert_eq!(
+            leafs_key(Some(&keys), true, &ctrl_q),
+            Some(BrowserAction::Quit)
+        );
+        assert_eq!(
+            leafs_key(Some(&keys), false, &ctrl_q),
+            Some(BrowserAction::Quit)
+        );
+        assert_eq!(leafs_key(None, false, &ctrl_q), None);
+        for event in [
+            press(KeyCode::Char('a'), KeyModifiers::NONE),
+            press(KeyCode::Enter, KeyModifiers::NONE),
+        ] {
+            assert_eq!(leafs_key(Some(&keys), true, &event), None);
+        }
+        // A shortcut of the browser's is the page's in the simulator.
+        let ctrl_r = press(KeyCode::Char('r'), KeyModifiers::CONTROL);
+        assert_eq!(
+            leafs_key(Some(&keys), false, &ctrl_r),
+            Some(BrowserAction::Reload)
+        );
+        assert_eq!(leafs_key(Some(&keys), true, &ctrl_r), None);
+    }
+
+    #[test]
+    fn a_pane_that_never_stays_still_is_still_sent_whole_every_few_seconds() {
+        assert!(!due_afresh(Duration::from_millis(500)));
+        assert!(!due_afresh(Duration::from_secs(4)));
+        assert!(due_afresh(AFRESH_ANYWAY));
+        assert!(due_afresh(Duration::from_secs(30)));
+    }
+
+    #[test]
+    fn pages_are_laid_out_at_the_screens_pixels_per_point_whatever_unit_cells_come_in() {
+        // Points on a Retina screen, drawn twice as large.
+        assert_eq!(points_to_pixels(18, 2, 2), 2);
+        // Device pixels on a Retina screen.
+        assert_eq!(points_to_pixels(36, 1, 2), 2);
+        // A large font on an ordinary screen stays at one pixel per point.
+        assert_eq!(points_to_pixels(30, 1, 1), 1);
+        assert_eq!(points_to_pixels(18, 1, 1), 1);
+        // A pane that started in points and was resized into device pixels
+        // ends with the same scale as one that started there.
+        let up = sharpening(36, 2);
+        assert_eq!((36 * up, points_to_pixels(36, up, 2)), (36, 2));
     }
 
     fn message(kind: u8, body: &[u8]) -> Vec<u8> {

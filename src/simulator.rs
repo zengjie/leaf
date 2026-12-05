@@ -1109,7 +1109,10 @@ fn in_terminal(command: Command, device: Device) -> Result<(), String> {
         reopen: "leaf sim open",
         title: "leaf sim",
         dark: "LEAF_PANE_DARK",
-        keys: None,
+        // The browser's `quit` key closes the simulator too. Every other
+        // key goes to the phone.
+        keys: crate::config::load().ok().map(|config| config.keys.browser),
+        quit_only: true,
         answer,
     };
     let log = crate::browserlog::BrowserLog::from_env();
