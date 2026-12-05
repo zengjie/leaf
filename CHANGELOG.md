@@ -7,8 +7,14 @@
 - The simulator and `leaf browser` in a terminal no longer show lines across the pane while the picture moves: moving frames go out as one half-size picture, compressed on every core.
 - Clicks on the simulator in the Herdr app land where they're made. When Herdr reported its cells in points, every click landed twice as far from the corner, past the phone and its buttons.
 - A question about the simulator's screen goes to the agent in the same Herdr tab, and every agent the Herdr app knows counts, Antigravity and Kimi included. It went to the first Claude Code or Codex in the space.
-- A row of the pane that the terminal lost, such as the simulator's bar, comes back a second after the pane goes still, and the simulator's off-screen window is put back if macOS moves it.
-- A web page on disk opens in `leaf browser` on macOS, with its scripts and styles, wherever the browser can show. `leaf --type html page.html` reads it as before, and so does a terminal the browser can't draw in. Cmd-clicking an `.html` file in the Herdr app opens it the same way.
+- A row of the pane that the terminal lost, such as the simulator's bar, comes back a second after the pane goes still, or within 5 seconds while something on it keeps moving, and the simulator's off-screen window is put back if macOS moves it.
+- A web page on disk opens in `leaf browser` on macOS, with its scripts and styles, wherever the browser can show. `leaf --type html page.html` reads it as before, and so does a terminal the browser can't draw in, an agent's `leaf open` with no terminal, and a browser that fails to start. Cmd-clicking an `.html` file in the Herdr app opens it the same way.
+- `ctrl+q` or `ctrl+c` (the browser's `quit` key in `[keys.browser]`) closes the simulator in a terminal. Every other key still goes to the phone. Closing it lets the simulator shut down on its own, so it leaves no control socket behind.
+- The browser and the simulator keep their size and sharpness after the terminal is resized, where the terminal reports its cells in points at first and in pixels after.
+- The comment box in `leaf pr` shows every space typed, and its cursor sits where the next character goes. Repeated spaces showed as one.
+- Cmd-click in the Herdr app still finds leaf after it moved, as the palette actions do, and looks in `/opt/homebrew/bin` on other machines too.
+- The install script adds the Herdr mod only on a first install. An update refreshes a Leaf mod already there and leaves out one taken out with `leaf herdr uninstall`.
+- A fork build made with `cargo install --path .` upgrades from the fork's releases, not upstream's.
 
 ## 0.20.3
 

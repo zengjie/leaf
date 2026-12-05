@@ -33,9 +33,9 @@ After opening a screen, end your turn or carry on with other work. Don't sleep, 
 | Read Markdown, reStructuredText, a README or notes | `leaf open README.md`, `docs/index.rst` |
 | Read a Word doc, deck or spreadsheet | `leaf open report.docx`, `talk.pptx`, `budget.xlsx` (also `.xls`, `.ods`, `.csv`, `.tsv`). Spreadsheets open in a grid the person can move around, select, sort and filter. CSV and TSV files can also be edited there, and are written only when the person saves. With `@` the person sends you the selected cells, with the header row, and a question |
 | Show a source file, script, config or log | `leaf open main.py`, `run.bat`, `Makefile`. Any text file opens as code, colored by its language |
-| Read a saved web page | `leaf open page.html` (no JavaScript runs; pages built by scripts show an error) |
+| Show a saved web page | `leaf open page.html`. On macOS 13 or later, where the browser can show, it opens in the browser and its scripts run. Elsewhere it's read as a document, with no JavaScript, so pages built by scripts show an error. `leaf --type html page.html` always reads it as a document |
 | Read an online article, paper or Markdown link | `leaf open https://…`. Readability text. PDF links open as PDFs, arXiv `/abs/` opens the full paper, GitHub `blob/…/*.md` opens the raw file |
-| Use a real, interactive web page: a dev server, a web app, a site that needs sign-in or JavaScript | `leaf browser [url]` (Rex on macOS only, see below) |
+| Use a real, interactive web page: a dev server, a web app, a site that needs sign-in or JavaScript | `leaf browser [url]` (macOS, in Rex, the Herdr app, Ghostty, kitty or WezTerm; see below) |
 | See or drive an iOS or Android app in a simulator | `leaf sim open <id>` (Rex or Herdr on macOS), then `leaf sim snapshot` and `leaf sim tap @e3` (see below and the `leaf-sim` skill) |
 | Flip through pictures | `leaf open shot.png` (`←/→` move through the folder) |
 | Inspect a 3D model | `leaf open model.glb` (Linux or macOS in a Kitty graphics terminal outside tmux, or in Rex on macOS). Drag to orbit, shift-drag to pan, scroll to zoom, `0` to fit, `w` for wireframe, `esc` to close. Use `leaf open --model FILE` for ambiguous extensions such as `.x`. |
