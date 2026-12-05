@@ -26,6 +26,20 @@ pub fn breaks_between(before: char, after: char) -> bool {
 /// at spaces, which collapse to one, and where `breaks_between` allows; a
 /// piece wider than a line breaks wherever it must.
 pub fn wrap(text: &str, width: usize) -> Vec<String> {
+    wrap_words(text, width, |paragraph| {
+        paragraph.split_whitespace().collect()
+    })
+}
+
+/// Like `wrap`, but keeps every space typed, for a draft being edited: the
+/// cursor sits after the last space, and spaces inside a line show as typed.
+/// Only the one space a line breaks at is dropped.
+pub fn wrap_keeping_spaces(text: &str, width: usize) -> Vec<String> {
+    wrap_words(text, width, |paragraph| paragraph.split(' ').collect())
+}
+
+/// Lays out each paragraph's words, one space apart.
+fn wrap_words(text: &str, width: usize, words: impl Fn(&str) -> Vec<&str>) -> Vec<String> {
     use unicode_width::UnicodeWidthChar;
     let width = width.max(1);
     let cols = |c: char| c.width().unwrap_or(0);
@@ -33,8 +47,8 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
     for paragraph in text.split('\n') {
         let mut line = String::new();
         let mut used = 0;
-        for word in paragraph.split_whitespace() {
-            let mut spaced = used > 0;
+        for (index, word) in words(paragraph).into_iter().enumerate() {
+            let mut spaced = index > 0;
             for piece in pieces(word) {
                 let w: usize = piece.chars().map(cols).sum();
                 let gap = usize::from(spaced);
@@ -136,6 +150,16 @@ mod tests {
         assert_eq!(wrap("one  two three", 8), vec!["one two", "three"]);
         assert_eq!(wrap("abcdefghij", 4), vec!["abcd", "efgh", "ij"]);
         assert_eq!(wrap("a\n\nb", 9), vec!["a", "", "b"]);
+    }
+
+    #[test]
+    fn a_draft_keeps_every_space_typed_and_drops_only_the_one_it_breaks_at() {
+        assert_eq!(wrap_keeping_spaces("ab  ", 10), vec!["ab  "]);
+        assert_eq!(wrap_keeping_spaces("a  b", 10), vec!["a  b"]);
+        assert_eq!(wrap_keeping_spaces("  indented", 20), vec!["  indented"]);
+        assert_eq!(wrap_keeping_spaces("one two", 3), vec!["one", "two"]);
+        assert_eq!(wrap_keeping_spaces("中文中文", 4), vec!["中文", "中文"]);
+        assert_eq!(wrap_keeping_spaces("a\nb", 10), vec!["a", "b"]);
     }
 
     #[test]

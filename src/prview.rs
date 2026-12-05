@@ -3819,9 +3819,10 @@ fn draw_help(
     );
 }
 
-/// Word-wraps `text` to `width` columns, keeping its own line breaks.
+/// Word-wraps `text` to `width` columns, keeping its own line breaks and
+/// every space, so the comment being typed shows its cursor where it is.
 fn wrap(text: &str, width: usize) -> Vec<String> {
-    crate::linebreak::wrap(text, width)
+    crate::linebreak::wrap_keeping_spaces(text, width)
 }
 
 /// A label in the summary's left column, then its value.
@@ -6579,6 +6580,12 @@ mod tests {
         assert_eq!(wrap("a bb ccc", 4), ["a bb", "ccc"]);
         assert_eq!(wrap("abcdef", 4), ["abcd", "ef"]);
         assert_eq!(wrap("a\nb", 10), ["a", "b"]);
+    }
+
+    #[test]
+    fn the_comment_being_typed_shows_every_space() {
+        assert_eq!(wrap("ab  ", 20), ["ab  "]);
+        assert_eq!(wrap("x  =  1", 20), ["x  =  1"]);
     }
 
     #[test]
