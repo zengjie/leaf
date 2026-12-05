@@ -32,19 +32,34 @@ fn launcher_overlay() -> serde_json::Value {
     serde_json::json!({ "width": 1, "height": 1, "frame": "none" })
 }
 
-/// How a palette action starts leaf: `sh -c LAUNCH leaf <bin> <args…>`. The
-/// action runs on the machine of the focused space, so the leaf that
-/// installed the mod may not be there; then the leaf on that machine's PATH,
-/// or in the usual install folders, starts instead. With none, the pane says
-/// so and stays open until Enter.
-const LAUNCH: &str = r#"bin=$1; shift
+/// The shell that finds a leaf to run: `sh -c <this> leaf <bin> <args…>`
+/// runs `bin` with the arguments, or else the leaf on that machine's PATH
+/// or in the usual install folders. Palette actions and Cmd-clicks run on
+/// the machine of their space, where `bin` may not be, and `bin` itself may
+/// have moved since the mod was written. One list serves both.
+macro_rules! find_leaf {
+    () => {
+        r#"bin=$1; shift
 for leaf in "$bin" "$(command -v leaf)" "$HOME/.cargo/bin/leaf" "$HOME/.local/bin/leaf" /usr/local/bin/leaf /opt/homebrew/bin/leaf; do
   [ -n "$leaf" ] && [ -x "$leaf" ] && exec "$leaf" "$@"
 done
-echo "leaf: leaf isn't installed on $(uname -n), so this Leaf action can't start. Install it there with \`cargo install leaf-reader\`, then run the action again." >&2
+"#
+    };
+}
+
+/// How a palette action starts leaf: `sh -c LAUNCH leaf <bin> <args…>`.
+/// With no leaf found, the pane says so and stays open until Enter.
+const LAUNCH: &str = concat!(
+    find_leaf!(),
+    r#"echo "leaf: leaf isn't installed on $(uname -n), so this Leaf action can't start. Install it there with \`cargo install leaf-reader\`, then run the action again." >&2
 printf 'Press Enter to close this pane.' >&2
 read -r _
-"#;
+"#
+);
+
+/// How `link.js` asks leaf about a click: the same search, ending with
+/// status 127 when no leaf is found, so the click goes to Herdr's opener.
+const FIND_LEAF: &str = concat!(find_leaf!(), "exit 127\n");
 
 /// The palette actions: title, leaf's arguments, search words.
 const ACTIONS: &[(&str, &[&str], &str)] = &[
@@ -207,7 +222,8 @@ fn with_leaf(script: &str, bin: &Path) -> String {
 
 /// `link.js` for the leaf at `bin`.
 fn link_js(bin: &Path) -> String {
-    with_leaf(LINK_JS, bin)
+    let find = serde_json::to_string(FIND_LEAF).unwrap_or_default();
+    with_leaf(LINK_JS, bin).replace("\"__FIND_LEAF__\"", &find)
 }
 
 /// `mod.json` for the leaf-selection mod.
@@ -639,7 +655,53 @@ mod tests {
         assert_eq!(pattern, ".");
         // leaf, not the script, says which files it shows.
         assert!(script.contains(r#"["herdr", "reads", raw]"#));
-        assert!(script.contains("exec(LEAF, args"));
+        // The click looks for leaf as the palette does, starting with this
+        // one, so a leaf that moved still answers.
+        assert!(!script.contains("__FIND_LEAF__"));
+        assert!(script.contains(&serde_json::to_string(FIND_LEAF).unwrap()));
+        assert!(script.contains(r#"["-c", FIND_LEAF, "leaf", first, ...args]"#));
+        assert!(FIND_LEAF.starts_with(find_leaf!()) && LAUNCH.starts_with(find_leaf!()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_click_finds_leaf_after_it_moved_and_passes_when_there_is_none() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = Scratch::new("find");
+        let bin = home.0.join("bin");
+        let run = |path: &str| {
+            Command::new("/bin/sh")
+                .args([
+                    "-c",
+                    FIND_LEAF,
+                    "leaf",
+                    "/gone/leaf",
+                    "herdr",
+                    "reads",
+                    "a b.md",
+                ])
+                .env("HOME", &home.0)
+                .env("PATH", path)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap()
+        };
+        // A leaf installed system-wide here would be found instead.
+        if ["/usr/local/bin/leaf", "/opt/homebrew/bin/leaf"]
+            .iter()
+            .all(|path| !Path::new(path).exists())
+        {
+            assert_eq!(run("/usr/bin:/bin").status.code(), Some(127));
+        }
+        fs::create_dir_all(&bin).unwrap();
+        let fake = bin.join("leaf");
+        fs::write(&fake, "#!/bin/sh\necho moved \"$@\"\n").unwrap();
+        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        let found = run(&format!("{}:/usr/bin:/bin", bin.display()));
+        assert_eq!(
+            String::from_utf8_lossy(&found.stdout),
+            "moved herdr reads a b.md\n"
+        );
     }
 
     #[test]

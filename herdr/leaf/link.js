@@ -10,12 +10,10 @@ import { exec, run, setShared } from "herdr";
 
 const LEAF = "__LEAF__";
 
-// On another machine leaf may be off the PATH: look where the palette
-// actions look too.
-const FIND_LEAF = `for leaf in "$(command -v leaf)" "$HOME/.cargo/bin/leaf" "$HOME/.local/bin/leaf" /usr/local/bin/leaf; do
-  [ -n "$leaf" ] && [ -x "$leaf" ] && exec "$leaf" "$@"
-done
-exit 127`;
+// The shell that runs its first argument, or when that's empty or gone the
+// leaf on the PATH or in the usual install folders, where the palette
+// actions look too. `leaf herdr install` writes it here.
+const FIND_LEAF = "__FIND_LEAF__";
 
 export async function handleLink({ link, source }) {
   if (link.kind === "url") {
@@ -40,9 +38,11 @@ export async function handleLink({ link, source }) {
   // file's, so this script keeps no list of formats or install folders.
   let found;
   try {
-    const reads = machine
-      ? await exec("/bin/sh", ["-c", FIND_LEAF, "leaf", ...args], { on: machine, timeout: 5000 })
-      : await exec(LEAF, args, { timeout: 3000 });
+    // The leaf that wrote this file may have moved since. On another
+    // machine it isn't there at all.
+    const first = machine ? "" : LEAF;
+    const options = machine ? { on: machine, timeout: 5000 } : { timeout: 3000 };
+    const reads = await exec("/bin/sh", ["-c", FIND_LEAF, "leaf", first, ...args], options);
     if (reads.code !== 0) return "pass";
     found = JSON.parse(reads.stdout);
   } catch {

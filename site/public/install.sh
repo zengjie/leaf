@@ -123,9 +123,13 @@ sha256() { # file → hex digest
 }
 
 # Adds the Leaf actions and Cmd-click to the Herdr app, when it's set up on
-# this machine. A leaf without `leaf herdr` only gets a note.
-herdr_mod() { # leaf binary
-  [ -d "${HERDR_APP_HOME:-$HOME/.config/herdr-app}" ] || return 0
+# this machine. A first install adds them; an update only rewrites a Leaf
+# mod already there, for the leaf now installed, so `leaf herdr uninstall`
+# stays in effect. A leaf without `leaf herdr` only gets a note.
+herdr_mod() { # leaf binary, "new" or "update"
+  home=${HERDR_APP_HOME:-$HOME/.config/herdr-app}
+  [ -d "$home" ] || return 0
+  [ "$2" = new ] || [ -d "$home/mods/leaf" ] || return 0
   if "$1" herdr install >/dev/null 2>&1; then
     say "Added Leaf to the Herdr app: press cmd+shift+p and type Leaf, or Cmd-click a file path in a terminal."
   else
@@ -150,7 +154,7 @@ main() {
     current=$("$existing" version 2>/dev/null || true)
     if [ "$current" = "leaf $version" ]; then
       say "leaf $version is already installed at $existing; it's the newest release."
-      herdr_mod "$existing"
+      herdr_mod "$existing" update
       return 0
     fi
     real=$(resolve "$existing")
@@ -225,7 +229,7 @@ main() {
       say "  fish:     fish_add_path $dir"
       ;;
   esac
-  herdr_mod "$dest"
+  if [ -n "$existing" ]; then herdr_mod "$dest" update; else herdr_mod "$dest" new; fi
   say ""
   say "Run leaf --help to start. leaf upgrade installs new releases."
 }
