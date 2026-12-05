@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.20.3-fork.2
 
 - The leaf website has searchable guides for reading documents and reviewing coding-agent plans in the terminal. The homepage serves HTML to search crawlers and still works with the existing `curl` install command (#134).
 - The Nix package on Apple silicon includes `leaf browser`, the simulator pane, the 3D model viewer and audio captions. The iPhone Duo's hinge still needs a build with Xcode (#133).
