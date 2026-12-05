@@ -19,11 +19,32 @@ use crate::spinner;
 
 /// The GitHub repository whose releases `leaf upgrade` installs. The release
 /// workflow builds with `LEAF_RELEASE_REPO` set to the repository it runs in,
-/// so a fork's releases upgrade from that fork.
+/// so a fork's releases upgrade from that fork. A build made elsewhere, such
+/// as `cargo install --path .`, goes by its version: one numbered
+/// `-fork.N` comes from the fork, whose numbers sort above upstream's, so
+/// upstream's releases would never look newer to it.
 const REPO: &str = match option_env!("LEAF_RELEASE_REPO") {
     Some(repo) => repo,
+    None if is_fork(env!("CARGO_PKG_VERSION")) => "zengjie/leaf",
     None => "DeepanshuMishraa/leaf",
 };
+
+/// Whether `version` carries the fork's `-fork.N` suffix.
+const fn is_fork(version: &str) -> bool {
+    let (text, mark) = (version.as_bytes(), b"-fork.");
+    let mut at = 0;
+    while at + mark.len() <= text.len() {
+        let mut same = 0;
+        while same < mark.len() && text[at + same] == mark[same] {
+            same += 1;
+        }
+        if same == mark.len() {
+            return true;
+        }
+        at += 1;
+    }
+    false
+}
 const USER_AGENT: &str = concat!("leaf/", env!("CARGO_PKG_VERSION"));
 /// A release archive larger than this is refused rather than held in memory.
 const MAX_ARCHIVE: u64 = 256 * 1024 * 1024;
@@ -84,11 +105,7 @@ impl Version {
                 number(suffix.strip_prefix("fork.")?).filter(|n| *n > 0)?,
             ),
         };
-        let mut parts = text.split('.').map(|part| {
-            (!part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
-                .then(|| part.parse::<u64>().ok())
-                .flatten()
-        });
+        let mut parts = text.split('.').map(number);
         let version = Version {
             fork,
             major: parts.next()??,
@@ -448,6 +465,17 @@ fn prepare(staged: &Path, version: Version) -> Result<(), UpgradeFailed> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fork_build_without_a_release_repo_upgrades_from_the_fork() {
+        assert!(is_fork("0.20.2-fork.1"));
+        assert!(is_fork("1.0.0-fork.12"));
+        assert!(!is_fork("0.20.2"));
+        assert!(!is_fork("0.21.0-rc.1"));
+        if option_env!("LEAF_RELEASE_REPO").is_none() && is_fork(env!("CARGO_PKG_VERSION")) {
+            assert_eq!(REPO, "zengjie/leaf");
+        }
+    }
 
     #[test]
     fn fork_releases_order_by_their_count_and_above_plain_versions() {
