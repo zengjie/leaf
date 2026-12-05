@@ -8,6 +8,7 @@
 - Clicks on the simulator in the Herdr app land where they're made. When Herdr reported its cells in points, every click landed twice as far from the corner, past the phone and its buttons.
 - A question about the simulator's screen goes to the agent in the same Herdr tab, and every agent the Herdr app knows counts, Antigravity and Kimi included. It went to the first Claude Code or Codex in the space.
 - A row of the pane that the terminal lost, such as the simulator's bar, comes back a second after the pane goes still, and the simulator's off-screen window is put back if macOS moves it.
+- A web page on disk opens in `leaf browser` on macOS, with its scripts and styles, wherever the browser can show. `leaf --type html page.html` reads it as before, and so does a terminal the browser can't draw in. Cmd-clicking an `.html` file in the Herdr app opens it the same way.
 
 ## 0.20.3
 
