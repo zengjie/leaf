@@ -146,6 +146,7 @@ macro_rules! usage {
     ($sim:expr) => {
         concat!("Usage: leaf [open] [file.pdf | file.epub | file.md | file.html | office file | picture | audio | 3D model | url]   (nothing named: pick one)
        leaf [open] --type <md | rst | html | txt | language> <file>   read a file in a format its name doesn't show
+                                (a local .html opens in leaf browser on macOS; --type html reads it instead)
        leaf open --model <file>   open a local file as a 3D model on macOS or Linux
        leaf diff [options] [path | revision | pull request or merge request url]
        leaf pr [number | owner/repo#number | url]   browse your queue or the current repository; a link opens a pull request or issue
@@ -254,6 +255,17 @@ fn sponsors_command(rest: &[String]) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// A web page on disk, by its name: `.html`, `.htm` or `.xhtml`.
+fn is_web_page(path: &Path) -> bool {
+    path.is_file()
+        && path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| {
+                ["html", "htm", "xhtml"].contains(&ext.to_ascii_lowercase().as_str())
+            })
 }
 
 fn is_url(target: &str) -> bool {
@@ -1172,6 +1184,16 @@ fn open(first: &str, format: Option<format::Format>) -> ExitCode {
             }
         };
     }
+    // A web page on disk opens in the browser, which runs its scripts and
+    // styles; `--type html` still reads it, and so does a terminal the
+    // browser can't draw in.
+    if format.is_none()
+        && !is_url(first)
+        && is_web_page(Path::new(first))
+        && let Some(code) = browser::open_page(Path::new(first))
+    {
+        return code;
+    }
     std::thread::spawn(syntax::warm);
     let mut target = first.to_owned();
     let mut path_override: Option<PathBuf> = None;
@@ -1978,6 +2000,23 @@ mod tests {
                 },
             },
         }
+    }
+
+    #[test]
+    fn web_pages_on_disk_are_told_by_their_names() {
+        let dir = std::env::temp_dir().join(format!("leaf-pages-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["a.html", "b.HTM", "c.xhtml", "d.md", "e.html.txt"] {
+            std::fs::write(dir.join(name), "<p>x</p>").unwrap();
+        }
+        let page = |name: &str| is_web_page(&dir.join(name));
+        assert!(page("a.html") && page("b.HTM") && page("c.xhtml"));
+        assert!(!page("d.md") && !page("e.html.txt"));
+        // Not there, or a folder: nothing to open in the browser.
+        assert!(!page("missing.html"));
+        std::fs::create_dir_all(dir.join("site.html")).unwrap();
+        assert!(!page("site.html"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

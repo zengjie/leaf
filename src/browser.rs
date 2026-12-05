@@ -455,6 +455,29 @@ fn in_terminal(url: Option<&str>) -> Option<ExitCode> {
     }
 }
 
+/// Opens a local web page in the browser when it can run here, as
+/// `leaf open page.html` does: drawn in this terminal, or over the Rex pane.
+/// `None` when it can't (not macOS 13 or later, or a terminal without Kitty
+/// graphics outside Rex), and the page is left for the reader.
+pub fn open_page(path: &std::path::Path) -> Option<ExitCode> {
+    if !cfg!(target_os = "macos") || macos_version().is_some_and(|version| version < (13, 0)) {
+        return None;
+    }
+    helper().ok()?;
+    let url = page_url(path)?;
+    if let Some(code) = in_terminal(Some(&url)) {
+        return Some(code);
+    }
+    crate::agent::rex_block()?;
+    Some(run(&["--overlay".to_owned(), url]))
+}
+
+/// The `file://` address of a page on disk.
+fn page_url(path: &std::path::Path) -> Option<String> {
+    let path = std::fs::canonicalize(path).ok()?;
+    url::Url::from_file_path(path).ok().map(String::from)
+}
+
 pub fn run(args: &[String]) -> ExitCode {
     if args.first().is_some_and(|arg| arg == "bar") {
         return bar_command(&args[1..]);
@@ -609,8 +632,22 @@ pub fn run(args: &[String]) -> ExitCode {
 mod tests {
     use super::{
         Ask, BarMode, DATA_END, DATA_START, ELEMENT_LIMIT, ELEMENTS_LIMIT, Reply, Request, answer,
-        fingerprint, load_bar_mode, pane_address, save_bar_mode,
+        fingerprint, load_bar_mode, page_url, pane_address, save_bar_mode,
     };
+
+    #[test]
+    fn a_page_on_disk_opens_at_its_file_address() {
+        let dir = std::env::temp_dir().join(format!("leaf page {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let page = dir.join("中文 page.html");
+        std::fs::write(&page, "<p>x</p>").unwrap();
+        let url = page_url(&page).unwrap();
+        assert!(url.starts_with("file:///"), "{url}");
+        // Spaces and other characters are escaped, so WebKit finds the file.
+        assert!(url.ends_with("/%E4%B8%AD%E6%96%87%20page.html"), "{url}");
+        assert_eq!(page_url(&dir.join("missing.html")), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn pane_address_updates_the_terminal_without_an_agent_reply() {
