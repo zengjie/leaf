@@ -1022,6 +1022,7 @@ struct InlineMath<'a> {
 trait Wrappable {
     fn cols(&self, width: u16) -> u16;
     fn is(&self, ch: char) -> bool;
+    fn text_char(&self) -> Option<char>;
 }
 
 impl Wrappable for char {
@@ -1031,6 +1032,10 @@ impl Wrappable for char {
 
     fn is(&self, ch: char) -> bool {
         *self == ch
+    }
+
+    fn text_char(&self) -> Option<char> {
+        Some(*self)
     }
 }
 
@@ -1044,6 +1049,13 @@ impl Wrappable for Cell<'_> {
 
     fn is(&self, ch: char) -> bool {
         matches!(self, Self::Text(c, ..) if *c == ch)
+    }
+
+    fn text_char(&self) -> Option<char> {
+        match self {
+            Self::Text(c, ..) => Some(*c),
+            Self::Math(_) => None,
+        }
     }
 }
 
@@ -2074,9 +2086,9 @@ fn wrap_ranges(cells: &[impl Wrappable], width: u16, wrap: Wrap) -> Vec<Range<us
 }
 
 /// Whether a line may break between two touching text cells.
-fn breaks_between_cells(before: &Cell<'_>, after: &Cell<'_>) -> bool {
-    match (before, after) {
-        (Cell::Text(a, ..), Cell::Text(b, ..)) => crate::linebreak::breaks_between(*a, *b),
+fn breaks_between_cells(before: &impl Wrappable, after: &impl Wrappable) -> bool {
+    match (before.text_char(), after.text_char()) {
+        (Some(a), Some(b)) => crate::linebreak::breaks_between(a, b),
         _ => false,
     }
 }

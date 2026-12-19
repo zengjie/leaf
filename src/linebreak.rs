@@ -34,6 +34,7 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
 /// Like `wrap`, but keeps every space typed, for a draft being edited: the
 /// cursor sits after the last space, and spaces inside a line show as typed.
 /// Only the one space a line breaks at is dropped.
+#[allow(dead_code)]
 pub fn wrap_keeping_spaces(text: &str, width: usize) -> Vec<String> {
     wrap_words(text, width, |paragraph| paragraph.split(' ').collect())
 }

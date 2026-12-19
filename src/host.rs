@@ -263,8 +263,8 @@ impl Host {
             // the agent beside the pane is the one that opened it; a space
             // often holds several tabs, each with its own agent.
             Host::HerdrApp => {
-                let own = own?;
-                let me = output("hc", &["get", &own, "--json"], None).ok()?;
+                let own_id = own.as_deref()?;
+                let me = output("hc", &["get", own_id, "--json"], None).ok()?;
                 let space = hc_space(&me)?;
                 let tab = hc_label(&me, "herdr.tab");
                 let label = format!("herdr.space={space}");

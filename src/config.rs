@@ -950,6 +950,7 @@ mod tests {
 
     #[test]
     fn a_cmd_click_in_herdr_opens_a_window_unless_set_to_split() {
+        use super::Click;
         let read = |text: &str| toml::from_str::<Config>(text).map(|config| config.herdr.click);
         assert_eq!(read("").unwrap(), Click::Window);
         assert_eq!(read("[herdr]\nclick = \"split\"").unwrap(), Click::Split);

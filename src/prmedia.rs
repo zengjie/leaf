@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use image::{GenericImageView, Rgba, RgbaImage};
 use ratatui::layout::Rect;
-use ratatui_image::picker::{Picker, ProtocolType};
+use ratatui_image::picker::ProtocolType;
 use regex::{Captures, Regex};
 use resvg::{tiny_skia, usvg};
 

@@ -14,6 +14,10 @@ mod helper;
 #[cfg_attr(not(test), allow(dead_code))]
 #[path = "../../../src/kitty.rs"]
 mod kitty;
+#[cfg(all(feature = "models", any(target_os = "linux", target_os = "macos")))]
+#[cfg_attr(not(test), allow(dead_code))]
+#[path = "../../../src/termpics.rs"]
+mod termpics;
 #[cfg(feature = "models")]
 #[cfg_attr(not(test), allow(dead_code))]
 #[path = "../../../extensions/builtin/models/model.rs"]

@@ -402,6 +402,9 @@ fn usage() -> String {
         (
             None,
             "rex install | uninstall   add leaf to Rex's command palette",
+        ),
+        (
+            None,
             "herdr install | uninstall   add leaf to the Herdr app's command palette",
         ),
         (
@@ -1305,7 +1308,7 @@ fn plugin_command(args: &[String]) -> ExitCode {
 /// choice `load_file` makes, without reading more than the start of a text
 /// file. The Herdr link handler asks this before it takes a Cmd-click, so a
 /// folder or a binary file keeps Herdr's usual opener.
-fn reads(path: &Path) -> bool {
+fn reads(path: &std::path::Path) -> bool {
     if !path.is_file() {
         return false;
     }
@@ -1327,7 +1330,7 @@ fn reads(path: &Path) -> bool {
 /// relative path starts in `from` (the terminal's folder), and a location
 /// after the name (`:12`, `:12:5`, `:5-12`, `#L12`) is dropped when the path
 /// with it isn't a file.
-fn clicked_file(raw: &str, from: Option<&Path>) -> Option<PathBuf> {
+fn clicked_file(raw: &str, from: Option<&std::path::Path>) -> Option<PathBuf> {
     let place = |text: &str| -> PathBuf {
         let path = match (text.strip_prefix("~/"), std::env::var_os("HOME")) {
             (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
@@ -1367,7 +1370,7 @@ fn herdr_command(args: &[String]) -> ExitCode {
         Some("reads") => {
             let (raw, from) = match &args[1..] {
                 [raw] => (raw, None),
-                [raw, flag, dir] if flag == "--from" => (raw, Some(Path::new(dir))),
+                [raw, flag, dir] if flag == "--from" => (raw, Some(std::path::Path::new(dir))),
                 _ => {
                     eprintln!("Usage: leaf herdr reads <path> [--from <folder>]");
                     return ExitCode::from(2);
