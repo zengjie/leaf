@@ -151,6 +151,7 @@ mod hue;
 mod keyboard;
 mod keymap;
 mod kitty;
+mod linebreak;
 mod linediff;
 mod links;
 mod look;

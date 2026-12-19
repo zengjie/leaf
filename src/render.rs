@@ -2023,7 +2023,10 @@ fn wrap_ranges(cells: &[impl Wrappable], width: u16, wrap: Wrap) -> Vec<Range<us
                         i += 1;
                     }
                     let word_start = i;
-                    while i < hard.len() && !hard[i].is(' ') {
+                    while i < hard.len()
+                        && !hard[i].is(' ')
+                        && !(i > word_start && breaks_between_cells(&hard[i - 1], &hard[i]))
+                    {
                         i += 1;
                     }
                     let (space, word) = (&hard[space_start..word_start], &hard[word_start..i]);
@@ -2068,6 +2071,14 @@ fn wrap_ranges(cells: &[impl Wrappable], width: u16, wrap: Wrap) -> Vec<Range<us
         base += hard.len() + 1;
     }
     lines
+}
+
+/// Whether a line may break between two touching text cells.
+fn breaks_between_cells(before: &Cell<'_>, after: &Cell<'_>) -> bool {
+    match (before, after) {
+        (Cell::Text(a, ..), Cell::Text(b, ..)) => crate::linebreak::breaks_between(*a, *b),
+        _ => false,
+    }
 }
 
 /// Groups a line's cells into same-styled segments starting at column `x`.
