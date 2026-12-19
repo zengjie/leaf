@@ -215,6 +215,7 @@ jobs:
     env:
       VERSION: ${{ needs.check.outputs.version }}
       TARGET: ${{ matrix.target }}
+      LEAF_RELEASE_REPO: ${{ github.repository }}
       CARGO_PROFILE_RELEASE_LTO: ${{ matrix.lto || 'fat' }}
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ matrix.codegen-units || 1 }}
     steps:
@@ -334,6 +335,7 @@ jobs:
     timeout-minutes: 60
     env:
       TARGET: ${{ matrix.target }}
+      LEAF_RELEASE_REPO: ${{ github.repository }}
       # The same profile the build uses, so its dependencies come from the cache.
       CARGO_PROFILE_RELEASE_LTO: ${{ matrix.lto || 'fat' }}
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ matrix.codegen-units || 1 }}
@@ -432,7 +434,7 @@ jobs:
           # A version with a suffix (v1.2.0-rc.1) is a pre-release, which
           # `releases/latest`, `leaf upgrade` and install.sh never pick.
           flags=()
-          case "$TAG" in *-*) flags+=(--prerelease) ;; esac
+          case "$TAG" in *-fork.*) ;; *-*) flags+=(--prerelease) ;; esac
           if gh release view "$TAG" > /dev/null 2>&1; then
             # A re-run replaces the files of the release made before.
             gh release upload "$TAG" dist/* --clobber
@@ -443,8 +445,8 @@ jobs:
   homebrew:
     name: Bump the Homebrew formula
     needs: [check, release]
-    # Pre-releases stay out of the tap, as they stay out of `releases/latest`.
-    if: ${{ !contains(needs.check.outputs.version, '-') }}
+    # Pre-releases and fork releases stay out of the tap.
+    if: ${{ github.repository == 'DeepanshuMishraa/leaf' && !contains(needs.check.outputs.version, '-') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:

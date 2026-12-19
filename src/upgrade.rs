@@ -17,7 +17,34 @@ use sha2::{Digest, Sha256};
 
 use crate::spinner;
 
-const REPO: &str = "DeepanshuMishraa/leaf";
+/// The GitHub repository whose releases `leaf upgrade` installs. The release
+/// workflow builds with `LEAF_RELEASE_REPO` set to the repository it runs in,
+/// so a fork's releases upgrade from that fork. A build made elsewhere, such
+/// as `cargo install --path .`, goes by its version: one numbered
+/// `-fork.N` comes from the fork, whose numbers sort above upstream's, so
+/// upstream's releases would never look newer to it.
+const REPO: &str = match option_env!("LEAF_RELEASE_REPO") {
+    Some(repo) => repo,
+    None if is_fork(env!("CARGO_PKG_VERSION")) => "zengjie/leaf",
+    None => "DeepanshuMishraa/leaf",
+};
+
+/// Whether `version` carries the fork's `-fork.N` suffix.
+const fn is_fork(version: &str) -> bool {
+    let (text, mark) = (version.as_bytes(), b"-fork.");
+    let mut at = 0;
+    while at + mark.len() <= text.len() {
+        let mut same = 0;
+        while same < mark.len() && text[at + same] == mark[same] {
+            same += 1;
+        }
+        if same == mark.len() {
+            return true;
+        }
+        at += 1;
+    }
+    false
+}
 const USER_AGENT: &str = concat!("leaf/", env!("CARGO_PKG_VERSION"));
 /// A release archive larger than this is refused rather than held in memory.
 const MAX_ARCHIVE: u64 = 512 * 1024 * 1024;
@@ -43,25 +70,38 @@ pub const TARGET: Option<&str> = if cfg!(all(target_os = "macos", target_arch = 
     None
 };
 
-/// A release version: `major.minor.patch`, compared in that order.
+/// A release version: `major.minor.patch`, or a fork's
+/// `major.minor.patch-fork.N`, where `major.minor.patch` is the upstream
+/// release the fork is built on and `N` counts the fork's releases.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Version {
+    fork: u64,
     major: u64,
     minor: u64,
     patch: u64,
 }
 
 impl Version {
-    /// Reads `1.2.3` or `v1.2.3`; anything else (a pre-release suffix too) is `None`.
+    /// Reads `1.2.3`, `v1.2.3` or `1.2.3-fork.4`; anything else (a
+    /// pre-release suffix such as `-rc.1` too) is `None`.
     pub fn parse(text: &str) -> Option<Version> {
         let text = text.trim();
         let text = text.strip_prefix('v').unwrap_or(text);
-        let mut parts = text.split('.').map(|part| {
+        let number = |part: &str| {
             (!part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
                 .then(|| part.parse::<u64>().ok())
                 .flatten()
-        });
+        };
+        let (text, fork) = match text.split_once('-') {
+            None => (text, 0),
+            Some((base, suffix)) => (
+                base,
+                number(suffix.strip_prefix("fork.")?).filter(|n| *n > 0)?,
+            ),
+        };
+        let mut parts = text.split('.').map(number);
         let version = Version {
+            fork,
             major: parts.next()??,
             minor: parts.next()??,
             patch: parts.next()??,
@@ -78,7 +118,11 @@ impl Version {
 
 impl fmt::Display for Version {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)
+        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)?;
+        if self.fork > 0 {
+            write!(f, "-fork.{}", self.fork)?;
+        }
+        Ok(())
     }
 }
 
@@ -536,6 +580,30 @@ if [ "$1" = version ]; then echo leaf 9.9.9; exit; fi
     }
 
     #[test]
+    fn a_fork_build_without_a_release_repo_upgrades_from_the_fork() {
+        assert!(is_fork("0.20.2-fork.1"));
+        assert!(is_fork("1.0.0-fork.12"));
+        assert!(!is_fork("0.20.2"));
+        assert!(!is_fork("0.21.0-rc.1"));
+        if option_env!("LEAF_RELEASE_REPO").is_none() && is_fork(env!("CARGO_PKG_VERSION")) {
+            assert_eq!(REPO, "zengjie/leaf");
+        }
+    }
+
+    #[test]
+    fn fork_releases_order_by_their_count_and_above_plain_versions() {
+        let v = |s| Version::parse(s);
+        assert_eq!(
+            v("v0.20.2-fork.1").map(|x| x.to_string()),
+            Some("0.20.2-fork.1".to_owned())
+        );
+        assert!(v("0.20.3-fork.2") > v("0.20.2-fork.1"));
+        assert!(v("0.20.2-fork.3") > v("0.20.3-fork.2"));
+        assert!(v("0.20.2-fork.1") > v("0.20.3"));
+        assert!(v("0.20.2-fork.1") > v("9.9.9"));
+    }
+
+    #[test]
     fn versions_parse_and_order() {
         let v = |s| Version::parse(s);
         assert_eq!(
@@ -545,6 +613,7 @@ if [ "$1" = version ]; then echo leaf 9.9.9; exit; fi
         assert_eq!(
             v("1.2.3"),
             Some(Version {
+                fork: 0,
                 major: 1,
                 minor: 2,
                 patch: 3
@@ -552,7 +621,19 @@ if [ "$1" = version ]; then echo leaf 9.9.9; exit; fi
         );
         assert!(v("0.10.0") > v("0.9.9"));
         assert!(v("1.0.0") > v("0.99.99"));
-        for bad in ["", "1.2", "1.2.3.4", "1.2.x", "1.2.3-rc.1", "v", "1..2"] {
+        for bad in [
+            "",
+            "1.2",
+            "1.2.3.4",
+            "1.2.x",
+            "1.2.3-rc.1",
+            "v",
+            "1..2",
+            "1.2.3-fork.",
+            "1.2.3-fork.0",
+            "1.2.3-fork.1.1",
+            "1.2-fork.1",
+        ] {
             assert_eq!(v(bad), None, "{bad:?}");
         }
         assert_eq!(

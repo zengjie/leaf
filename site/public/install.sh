@@ -7,6 +7,7 @@
 #   LEAF_VERSION=0.12.0           a release other than the newest
 #   LEAF_INSTALL_DIR=/usr/local/bin   where the leaf command goes (default ~/.local/bin)
 #   LEAF_PROFILE=standard         standard, reader or custom (no bundled extensions)
+#   LEAF_REPO=owner/leaf          the GitHub repository to install from (default below)
 #
 # The staged leaf checks its providers and replaces the host before it
 # changes the active profile.
@@ -16,7 +17,7 @@
 
 set -eu
 
-REPO="DeepanshuMishraa/leaf"
+REPO=${LEAF_REPO:-DeepanshuMishraa/leaf}
 SOURCE_INSTALL="cargo install leaf-reader --locked --git https://github.com/$REPO"
 
 say() { printf '%s\n' "$*"; }
