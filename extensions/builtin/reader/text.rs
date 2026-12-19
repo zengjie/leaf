@@ -47,6 +47,15 @@ fn is_text(bytes: &[u8]) -> bool {
     }
 }
 
+/// Whether the file at `path` starts as text, reading only its first `SNIFF`
+/// bytes. A file that can't be read isn't text.
+pub fn starts_as_text(path: &Path) -> bool {
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    read_head(&mut file).ok().flatten().is_some()
+}
+
 /// Check the start before reading or indexing the rest of a large file.
 fn read_head(file: &mut impl Read) -> io::Result<Option<Vec<u8>>> {
     let mut bytes = Vec::with_capacity(SNIFF);

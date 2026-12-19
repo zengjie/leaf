@@ -69,6 +69,10 @@ const BUILT_INS: &[BuiltIn] = &[
     BuiltIn::pick("auggie", None),
     BuiltIn::detect("roo"),
     BuiltIn::detect("windsurf"),
+    BuiltIn::detect("kimi"),
+    BuiltIn::detect("kiro").aliases(&["kiro-cli"]),
+    BuiltIn::detect("codebuff"),
+    BuiltIn::detect("openhands"),
 ];
 
 fn built_in(name: &str) -> Option<&'static BuiltIn> {

@@ -139,6 +139,7 @@ mod gitview;
 #[path = "../extensions/builtin/sheets/grid.rs"]
 mod grid;
 mod helper;
+mod herdrmod;
 mod highlight;
 mod home;
 #[path = "../extensions/builtin/agents/hook.rs"]
@@ -399,6 +400,7 @@ fn usage() -> String {
         (
             None,
             "rex install | uninstall   add leaf to Rex's command palette",
+            "herdr install | uninstall   add leaf to the Herdr app's command palette",
         ),
         (
             Some(Reader),
@@ -705,12 +707,16 @@ pub fn launch(linked: Option<Dispatcher>) -> ExitCode {
             args.first().map(String::as_str),
             args.get(1).map(String::as_str)
         ),
-        (Some("rex" | "plugin"), Some("install" | "uninstall")) | (Some("agent"), Some("setup"))
+        (
+            Some("rex" | "plugin" | "herdr"),
+            Some("install" | "uninstall")
+        ) | (Some("agent"), Some("setup"))
     ) || args
         .first()
         .is_some_and(|arg| arg == "hook" || arg == "hooks");
     if !installing {
         let _ = plugin::refresh();
+        let _ = herdrmod::refresh();
         if Agents.enabled() {
             skills::refresh();
         }
@@ -775,6 +781,7 @@ pub fn launch(linked: Option<Dispatcher>) -> ExitCode {
         "ui" => ui_command(rest),
         "config" => config_command(rest),
         "rex" | "plugin" => plugin_command(rest),
+        "herdr" => herdr_command(rest),
         "version" | "--version" | "-V" => {
             // Older macOS upgraders already run this hook on the new binary.
             let prepare_links =
@@ -862,8 +869,8 @@ fn resumes(args: &[String]) -> bool {
             };
             matches!(rest.first().map(String::as_str), Some("manage" | "run"))
         }
-        "ui" | "config" | "rex" | "plugin" | "version" | "--version" | "-V" | "upgrade"
-        | "update" | "-h" | "--help" | "help" => false,
+        "ui" | "config" | "rex" | "plugin" | "herdr" | "version" | "--version" | "-V"
+        | "upgrade" | "update" | "-h" | "--help" | "help" => false,
         _ => true,
     }
 }
@@ -1292,6 +1299,111 @@ fn plugin_command(args: &[String]) -> ExitCode {
     }
 }
 
+/// Whether `leaf <path>` would show the file rather than refuse it: the same
+/// choice `load_file` makes, without reading more than the start of a text
+/// file. The Herdr link handler asks this before it takes a Cmd-click, so a
+/// folder or a binary file keeps Herdr's usual opener.
+fn reads(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    let target = path.to_string_lossy();
+    let lower = target.to_ascii_lowercase();
+    let known = [".pdf", ".epub", ".md", ".markdown", ".excalidraw", ".diff", ".patch"]
+        .iter()
+        .any(|ext| lower.ends_with(ext))
+        || rst::is_rst(path)
+        || html::is_html(path)
+        || picture::is_picture(path)
+        || office::Kind::of(path).is_some();
+    known || (office::older(path).is_none() && text::starts_as_text(path))
+}
+
+/// The file a Cmd-clicked path names, if leaf shows it. Herdr resolves local
+/// paths itself; for a terminal on another machine it hands over the text as
+/// written, so the leaf there resolves it: `~/` is the home folder, a
+/// relative path starts in `from` (the terminal's folder), and a location
+/// after the name (`:12`, `:12:5`, `:5-12`, `#L12`) is dropped when the path
+/// with it isn't a file.
+fn clicked_file(raw: &str, from: Option<&Path>) -> Option<PathBuf> {
+    let place = |text: &str| -> PathBuf {
+        let path = match (text.strip_prefix("~/"), std::env::var_os("HOME")) {
+            (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
+            _ => PathBuf::from(text),
+        };
+        match from {
+            Some(dir) if path.is_relative() => dir.join(path),
+            _ => path,
+        }
+    };
+    let location = regex::Regex::new(r"(?::\d+(?:-\d+)?(?::\d+)?|#L\d+(?:-L?\d+)?)$").ok()?;
+    let bare = location.replace(raw, "");
+    [raw, bare.as_ref()]
+        .into_iter()
+        .filter(|text| !text.is_empty())
+        .map(place)
+        .find(|path| reads(path))
+}
+
+/// `leaf herdr install | uninstall`: the Leaf actions in the Herdr app's palette.
+fn herdr_command(args: &[String]) -> ExitCode {
+    let done = match args.first().map(String::as_str) {
+        Some("install") => herdrmod::install(),
+        Some("uninstall") => herdrmod::uninstall(),
+        // For the mod's link handler: where a Cmd-clicked file opens, from
+        // `[herdr] click`. A bad config.toml leaves the default, as a click
+        // has nowhere to say what's wrong.
+        Some("click") => {
+            let click = config::load()
+                .map(|config| config.herdr.click)
+                .unwrap_or_default();
+            println!("{}", click.name());
+            return ExitCode::SUCCESS;
+        }
+        // For the mod's link handler: when leaf shows the clicked file, print
+        // this leaf and the file as JSON and exit 0; otherwise exit 1.
+        Some("reads") => {
+            let (raw, from) = match &args[1..] {
+                [raw] => (raw, None),
+                [raw, flag, dir] if flag == "--from" => (raw, Some(Path::new(dir))),
+                _ => {
+                    eprintln!("Usage: leaf herdr reads <path> [--from <folder>]");
+                    return ExitCode::from(2);
+                }
+            };
+            let Some(file) = clicked_file(raw, from) else {
+                return ExitCode::from(1);
+            };
+            let leaf = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("leaf"));
+            let file = std::path::absolute(&file).unwrap_or(file);
+            println!("{}", serde_json::json!({ "leaf": leaf, "path": file }));
+            return ExitCode::SUCCESS;
+        }
+        Some("-h" | "--help") | None => {
+            println!(
+                "Usage: leaf herdr install | uninstall\n\nAdds the Leaf actions to the Herdr app's command palette, or takes them out."
+            );
+            return ExitCode::SUCCESS;
+        }
+        Some(other) => {
+            eprintln!(
+                "leaf: unknown command {other}. Use `leaf herdr install` or `leaf herdr uninstall`."
+            );
+            return ExitCode::from(2);
+        }
+    };
+    match done {
+        Ok(message) => {
+            println!("{message}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("leaf: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1683,5 +1795,61 @@ mod tests {
         assert_eq!(address, real.to_string());
         let named = file_address(&root.join("other/child/../report.pdf")).unwrap();
         assert_eq!(named, real.to_string());
+    }
+
+    #[test]
+    fn herdr_hands_leaf_text_and_documents_but_not_folders_or_binaries() {
+        let dir = std::env::temp_dir().join(format!("leaf-reads-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |name: &str, bytes: &[u8]| {
+            let path = dir.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        let code = file("main.rs", b"fn main() {}\n");
+        let notes = file("NOTES", b"plain words\n");
+        let pdf = file("paper.pdf", b"%PDF-1.7");
+        let binary = file("tool", b"\x7fELF\0\0\x01");
+        let old_word = file("old.doc", b"plain words\n");
+        let seen = [
+            reads(&code),
+            reads(&notes),
+            reads(&pdf),
+            reads(&binary),
+            reads(&old_word),
+            reads(&dir),
+            reads(&dir.join("missing.md")),
+        ];
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(seen, [true, true, true, false, false, false, false]);
+    }
+
+    #[test]
+    fn a_path_clicked_on_another_machine_is_found_from_its_terminals_folder() {
+        let dir = std::env::temp_dir().join(format!("leaf-clicked-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/main.rs"), "fn main() {}\n").unwrap();
+        // A name that really ends in a colon and digits stays whole.
+        std::fs::write(dir.join("notes:2"), "words\n").unwrap();
+        let from = Some(dir.as_path());
+        let absolute = dir.join("src/main.rs").to_string_lossy().into_owned();
+        let found = [
+            clicked_file("src/main.rs", from),
+            clicked_file("src/main.rs:12", from),
+            clicked_file("src/main.rs:12:5", from),
+            clicked_file("src/main.rs:5-12", from),
+            clicked_file("src/main.rs#L5-L12", from),
+            clicked_file(&absolute, None),
+            clicked_file("notes:2", from),
+            clicked_file("src", from),
+            clicked_file("src/missing.rs:3", from),
+            // Without the terminal's folder, a relative path isn't found there.
+            clicked_file("notes:2", None),
+        ];
+        std::fs::remove_dir_all(&dir).unwrap();
+        let main = Some(dir.join("src/main.rs"));
+        let mut expected = vec![main; 6];
+        expected.extend([Some(dir.join("notes:2")), None, None, None]);
+        assert_eq!(found.to_vec(), expected);
     }
 }

@@ -63,6 +63,7 @@ pub struct Config {
     #[serde(deserialize_with = "keys_with_layout")]
     pub keys: KeysConfig,
     pub simulator: SimulatorConfig,
+    pub herdr: HerdrConfig,
     pub links: LinksConfig,
     pub agents: Vec<AgentConfig>,
     pub git: GitConfig,
@@ -77,6 +78,36 @@ impl Config {
             .as_ref()
             .map(crate::translate::Settings::engine)
             .transpose()
+    }
+}
+
+/// `[herdr]`: leaf in the Herdr app.
+#[derive(Debug, Default, Clone, Copy, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HerdrConfig {
+    /// Where a Cmd-clicked file opens.
+    pub click: Click,
+}
+
+/// Where a file Cmd-clicked in the Herdr app opens.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Click {
+    /// A window floating over the panes, with a button that moves it into
+    /// a pane beside the terminal.
+    #[default]
+    Window,
+    /// A pane to the right of the terminal.
+    Split,
+}
+
+impl Click {
+    /// The name `config.toml` and the Herdr mod use.
+    pub fn name(self) -> &'static str {
+        match self {
+            Click::Window => "window",
+            Click::Split => "split",
+        }
     }
 }
 
@@ -915,6 +946,22 @@ mod tests {
             check_simulator_enabled(&after).unwrap();
             assert_eq!(with_simulator_enabled(&after), after);
         }
+    }
+
+    #[test]
+    fn a_cmd_click_in_herdr_opens_a_window_unless_set_to_split() {
+        let read = |text: &str| toml::from_str::<Config>(text).map(|config| config.herdr.click);
+        assert_eq!(read("").unwrap(), Click::Window);
+        assert_eq!(read("[herdr]\nclick = \"split\"").unwrap(), Click::Split);
+        assert_eq!(
+            read("[herdr]\nclick = \"window\"").unwrap().name(),
+            "window"
+        );
+        let wrong = read("[herdr]\nclick = \"tab\"").unwrap_err().to_string();
+        assert!(
+            wrong.contains("window") && wrong.contains("split"),
+            "{wrong}"
+        );
     }
 
     #[test]

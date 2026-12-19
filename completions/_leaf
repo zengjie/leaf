@@ -58,6 +58,7 @@ _leaf() {
     'comments:List saved diff comments'
     'ask:Ask an open agent about selected text'
     'rex:Add or remove the Rex command palette actions'
+    'herdr:Add or remove the Herdr app command palette actions'
     'voice:Show or set the voice that reads aloud'
     'voices:Pick a voice from every voice there is'
     'font:Choose a reader font'
@@ -79,6 +80,9 @@ _leaf() {
   (( CURRENT-- ))
 
   case $subcommand in
+    herdr)
+      _arguments '1:action:(install uninstall)'
+      ;;
     font)
       _arguments '1:action:(list select reset --pick)' '2:font family or ID:'
       ;;
