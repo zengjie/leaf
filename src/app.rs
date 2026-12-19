@@ -257,6 +257,7 @@ mod stream;
 mod stroke;
 mod syntax;
 mod tempo;
+mod termpics;
 #[path = "../extensions/builtin/reader/text.rs"]
 mod text;
 mod textbox;

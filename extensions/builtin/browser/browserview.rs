@@ -728,10 +728,14 @@ impl App {
             && window.columns > 0
             && window.rows > 0
         {
-            self.cell = (
+            let reported = (
                 (window.width / window.columns).max(1),
                 (window.height / window.rows).max(1),
             );
+            let scale = crate::termpics::screen_scale();
+            self.cell = crate::termpics::pixel_cell(crate::termpics::next_cell(
+                self.cell, reported, scale,
+            ));
         }
         let cell = match self.pane {
             Pane::Simulator => simulator_cell(cols, rows, self.cell),
@@ -1214,10 +1218,7 @@ pub(crate) fn run_helper(
     }));
     // Cells are never drawn: ratatui only sets up the screen and puts it back.
     let _terminal = ratatui::init();
-    let picker = Picker::from_query_stdio().unwrap_or_else(|error| {
-        log.line(&format!("terminal query failed: {error}"));
-        Picker::halfblocks()
-    });
+    let picker = crate::termpics::picker();
     let font = picker.font_size();
     log.line(&format!(
         "terminal: TERM={:?} TERM_PROGRAM={:?}; graphics {:?}, tmux {}, cell {}x{} pixels",
@@ -1232,7 +1233,11 @@ pub(crate) fn run_helper(
         ratatui::restore();
         return Err(ViewFailed::NoGraphics);
     }
-    let pixel_mouse = pixel_mouse_supported();
+    // The Herdr app can report its cells in points (8x18 on a Retina
+    // screen) and the mouse in pixels, and nothing it answers tells which:
+    // read as points, every click landed twice as far from the corner.
+    let in_points = font.height < 24 && crate::termpics::screen_scale() > 1;
+    let pixel_mouse = pixel_mouse_supported() && !(crate::termpics::herdr() && in_points);
     let light = crate::viewer::query_color_scheme();
     let enhanced = crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false);
     log.line(&format!(
@@ -1283,7 +1288,7 @@ pub(crate) fn run_helper(
         });
     };
     let (cols, rows) = crossterm::terminal::size().unwrap_or((80, 24));
-    let cell = (font.width.max(1), font.height.max(1));
+    let cell = crate::termpics::pixel_cell((font.width, font.height));
     let grid = Arc::new(Mutex::new(Grid {
         cols,
         rows,

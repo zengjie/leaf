@@ -2237,12 +2237,16 @@ impl App {
     fn draw_pixels(&mut self, f: &mut Screen) {
         let area = self.canvas;
         f.render_widget(Clear, area);
-        let Some(font) = self.pixels.as_ref().map(|p| p.picker.font_size()) else {
+        let Some(cell) = self
+            .pixels
+            .as_ref()
+            .map(|p| crate::termpics::picker_pixel_cell(&p.picker))
+        else {
             return;
         };
         let size = (
-            u32::from(area.width) * u32::from(font.width),
-            u32::from(area.height) * u32::from(font.height),
+            u32::from(area.width) * u32::from(cell.0),
+            u32::from(area.height) * u32::from(cell.1),
         );
         // While the mouse is held or keys come quickly, the terminal gets a
         // smaller picture stretched over the same cells, so the board keeps
@@ -3105,7 +3109,7 @@ pub(crate) fn run(
     )
     .and_then(|()| crate::keyboard::enhance());
     let paint = query_paint();
-    let picker = Picker::from_query_stdio().unwrap_or_else(|_| Picker::halfblocks());
+    let picker = crate::termpics::picker();
     let pixels = match picker.protocol_type() {
         ProtocolType::Halfblocks => None,
         ProtocolType::Kitty if !picker.tmux_detected() => Some(Pixels {

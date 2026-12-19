@@ -47,12 +47,12 @@ impl TerminalView {
             kitty: Kitty::default(),
             frame: None,
         };
-        let picker = Picker::from_query_stdio().map_err(|e| e.to_string())?;
+        // The Herdr app answers Kitty late (see termpics.rs).
+        let picker = crate::termpics::picker();
         if picker.protocol_type() != ProtocolType::Kitty || picker.tmux_detected() {
             return Err(NEEDS_TERMINAL.into());
         }
-        let font = picker.font_size();
-        view.cell = (font.width.max(1), font.height.max(1));
+        view.cell = crate::termpics::picker_pixel_cell(&picker);
         view.light = crate::viewer::query_color_scheme().unwrap_or(false);
         view.active = true;
         execute!(io::stdout(), EnterAlternateScreen, Hide, EnableMouseCapture)

@@ -161,11 +161,11 @@ fn show(
         io::stdout(),
         crossterm::terminal::SetTitle("leaf · sponsors")
     );
-    let picker = Picker::from_query_stdio().unwrap_or_else(|_| Picker::halfblocks());
+    let picker = crate::termpics::picker();
     let mut kitty = (picker.protocol_type() == ProtocolType::Kitty && !picker.tmux_detected())
         .then(Kitty::default);
-    let font = picker.font_size();
-    let font = (u32::from(font.width.max(1)), u32::from(font.height.max(1)));
+    let cell = crate::termpics::picker_pixel_cell(&picker);
+    let font = (u32::from(cell.0), u32::from(cell.1));
 
     let total = sponsors.len();
     let mut spotlight = None;

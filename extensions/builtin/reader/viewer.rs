@@ -5310,13 +5310,15 @@ impl App {
     /// with a placeholder until its window lays it out, and figures drawn
     /// for that size reach the screen stretched and soft.
     fn image_cell(&self) -> (u16, u16) {
-        match self.image_window.as_ref().and_then(Self::cell_pixels) {
-            Some(cell) => cell,
-            None => {
-                let font = self.picker.font_size();
-                (font.width, font.height)
+        let font = self.picker.font_size();
+        let startup = (font.width.max(1), font.height.max(1));
+        let raw = match self.image_window.as_ref().and_then(Self::cell_pixels) {
+            Some(reported) => {
+                crate::termpics::next_cell(startup, reported, crate::termpics::screen_scale())
             }
-        }
+            None => startup,
+        };
+        crate::termpics::pixel_cell(raw)
     }
 
     fn observe_image_window(&mut self, window: WindowSize) {
@@ -6131,7 +6133,7 @@ impl App {
             .into_iter()
             .filter_map(|pin| Some((pin, self.anchor_cell(pin.0, pin.1)?)))
             .collect();
-        let font = self.picker.font_size();
+        let cell = self.image_cell();
         let view = Cells {
             left: area.x as i32,
             top: self.column.y as i32,
@@ -6169,7 +6171,7 @@ impl App {
                 None => {
                     let Some(image) =
                         stroke
-                            .paint(key.clip, (font.width, font.height))
+                            .paint(key.clip, cell)
                             .and_then(|pixels| {
                                 kitty.upload(&pixels, visible.cols, visible.rows, INK_LAYER)
                             })
@@ -6206,7 +6208,7 @@ impl App {
             let image = match self.ink_drawn.get(&key) {
                 Some(image) => Some(*image),
                 None => {
-                    stroke::paint_frame(inked.stroke.extent(), key.clip, (font.width, font.height))
+                    stroke::paint_frame(inked.stroke.extent(), key.clip, cell)
                         .and_then(|pixels| {
                             kitty.upload(&pixels, visible.cols, visible.rows, FRAME_LAYER)
                         })
@@ -6502,7 +6504,7 @@ pub(crate) fn run(
     // The title names the terminal tab; on screen it would only take rows from the text.
     let setup = execute!(io::stdout(), EnableMouseCapture, SetTitle(&doc.title))
         .and_then(|()| crate::keyboard::enhance());
-    let picker = Picker::from_query_stdio().unwrap_or_else(|_| Picker::halfblocks());
+    let picker = crate::termpics::picker();
     // Lets Rex's command palette find this reader; Rex drops it if leaf dies.
     remote::announce(remote::Kind::Document, &doc.title);
     let mut app = App::new(doc, options, picker);

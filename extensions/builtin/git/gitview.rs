@@ -2177,13 +2177,10 @@ impl Workspace {
 
     /// Asks the terminal whether it shows Kitty graphics and how big a cell is.
     fn detect_images(&mut self) {
-        use ratatui_image::picker::{Picker, ProtocolType};
-        let Ok(picker) = Picker::from_query_stdio() else {
-            return;
-        };
+        use ratatui_image::picker::ProtocolType;
+        let picker = crate::termpics::picker();
         if picker.protocol_type() == ProtocolType::Kitty && !picker.tmux_detected() {
-            let font = picker.font_size();
-            self.cell = (font.width.max(1), font.height.max(1));
+            self.cell = crate::termpics::picker_pixel_cell(&picker);
             self.kitty = Some(Kitty::default());
         }
     }
