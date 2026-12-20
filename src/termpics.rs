@@ -256,6 +256,12 @@ fn ask_kitty(
         // SAFETY: one valid pollfd for the length given.
         let ready = unsafe { libc::poll(&mut fd, 1, left.as_millis().max(1) as libc::c_int) };
         if ready < 0 {
+            // Opening a Herdr pane or floating window resizes the PTY and
+            // sends SIGWINCH, which interrupts poll once crossterm installs
+            // its signal handler; keep waiting instead of giving up.
+            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
             break;
         }
         if ready == 0 {
@@ -264,7 +270,13 @@ fn ask_kitty(
         let mut buf = [0u8; 256];
         // SAFETY: `buf` is writable for its whole length.
         let read = unsafe { libc::read(input, buf.as_mut_ptr().cast(), buf.len()) };
-        if read <= 0 {
+        if read < 0 {
+            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            break;
+        }
+        if read == 0 {
             break;
         }
         seen.extend_from_slice(&buf[..read as usize]);

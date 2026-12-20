@@ -6501,10 +6501,12 @@ pub(crate) fn run(
         }));
     });
     ratatui::init();
+    // Query graphics before `keyboard::enhance()` initializes crossterm's
+    // event reader and SIGWINCH handler on the TTY.
+    let picker = crate::termpics::picker();
     // The title names the terminal tab; on screen it would only take rows from the text.
     let setup = execute!(io::stdout(), EnableMouseCapture, SetTitle(&doc.title))
         .and_then(|()| crate::keyboard::enhance());
-    let picker = crate::termpics::picker();
     // Lets Rex's command palette find this reader; Rex drops it if leaf dies.
     remote::announce(remote::Kind::Document, &doc.title);
     let mut app = App::new(doc, options, picker);

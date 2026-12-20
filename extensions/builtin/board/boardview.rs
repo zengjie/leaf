@@ -3101,6 +3101,9 @@ pub(crate) fn run(
         .file_name()
         .map_or_else(|| "board".into(), |n| n.to_string_lossy().into_owned());
     let mut terminal = ratatui::init();
+    // Query graphics before `keyboard::enhance()` initializes crossterm's
+    // event reader and SIGWINCH handler on the TTY.
+    let picker = crate::termpics::picker();
     let setup = execute!(
         io::stdout(),
         EnableMouseCapture,
@@ -3109,7 +3112,6 @@ pub(crate) fn run(
     )
     .and_then(|()| crate::keyboard::enhance());
     let paint = query_paint();
-    let picker = crate::termpics::picker();
     let pixels = match picker.protocol_type() {
         ProtocolType::Halfblocks => None,
         ProtocolType::Kitty if !picker.tmux_detected() => Some(Pixels {
