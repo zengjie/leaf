@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.22.1-fork.1
 
 - `leaf open --heading install README.md` starts at the `Install` heading. If the heading is missing, leaf shows a notice and keeps your place. After a restart, Rex reopens the file where you left off (#200).
 
